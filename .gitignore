@@ -1,0 +1,7 @@
+build/
+*.safetensors
+*.ckpt
+*.pth
+*.glb
+*.stl
+__pycache__/
