@@ -9,31 +9,79 @@ height in millimetres. No Python and no PyTorch at run time.
 > [gufo-studio-windows](https://github.com/D3rPapst/gufo-studio-windows) fork, where it runs
 > behind `gufo serve objekt`.
 
-**Status: development, version 0.1.0 (December 2026).** The CPU libraries and 25 CPU tests
-build and pass as an external extension against upstream Gufo v0.39.0 and against
-gufo-studio-windows (Windows 11, clang-cl). The HIP runners build for `gfx1151`; on the GPU,
-Hunyuan3D-2.1 gives a bit-identical mesh to the in-tree build and Hi3D the same form (see
-[Status and gaps](#status-and-gaps)).
+**Status: development, version 0.2.0 (December 2026).** The four models are providers of Gufo's
+experimental `object_generation` capability (`gufo serve object-generation`,
+`POST /v1/3d/generations`), added upstream in gufo-org/gufo#1832. The CPU part (probes, request
+checks, print step, result encoding) builds and its tests pass against upstream Gufo `main`; the
+GPU run through the new route is still to do (see [Status and gaps](#status-and-gaps)).
 
 | Item | Value |
 | --- | --- |
-| Registry name | `gufo3d` (library extension, no provider yet) |
+| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hunyuan3d`, `hi3d` (capability `object_generation`, experimental) |
 | Maintainer | [@D3rPapst](https://github.com/D3rPapst) |
-| Extension API | `>= 0.3.0` (built against Gufo v0.39.0 and gufo-studio-windows 2.2.22) |
+| Extension API | `>= 0.3.82` (the experimental media capabilities of gufo-org/gufo#1832) |
 | Platforms | windows (AMD Strix Halo, `gfx1151`); Linux untested, not claimed |
 | Weights | converted safetensors, not bundled (see [Models](#models)) |
 | License | MIT (this code); model code and weights under their own licences, see NOTICE |
 
-## Why a library extension
+## Serve
 
-Gufo's extension API has a fixed set of capabilities (text, embeddings, speech, image,
-video, decision, rerank) and extensions cannot add new ones. A 3D job returns a GLB file and
-runs for minutes, which fits none of them. Until Gufo has a 3D capability, this repository
-is a `"kind": "library"` extension: it builds the model libraries and their tests inside any
-Gufo tree, and a host links them into its HTTP service. In gufo-studio-windows that service
-is `gufo serve objekt` (`POST /v1/3d/generations`, asynchronous jobs with progress, GLB,
-preview PNG, `print.stl` / `print.glb`); [host/README.md](host/README.md) describes the
-change that makes it use this repository.
+One server runs one model. Gufo picks the provider whose probe claims `--model`:
+
+```powershell
+gufo serve object-generation --model <models>\triposg\triposg.safetensors
+gufo serve object-generation --model <models>\trellis2 --trellis2-texture
+gufo serve object-generation --model <models>\hunyuan3d-2.1-shape.safetensors
+gufo serve object-generation --model <models>\Hi3Dv1.0 --max-request-bytes 134217728
+```
+
+`POST /v1/3d/generations` runs a job (`GET .../{id}` for status and progress,
+`GET .../{id}/content` for the result, `Prefer: wait` to hold the request until it ends):
+
+```json
+{"model": "trellis2", "image": "data:image/png;base64,...", "seed": 42, "steps": 12,
+ "response_format": "glb",
+ "gufo": {"resolution": 1024, "view_2": "data:image/png;base64,...", "print_ready": true,
+          "print_eye_height_mm": 28}}
+```
+
+| Field | Models | Meaning |
+| --- | --- | --- |
+| `image` | all, required | PNG with alpha (the object cut out), or JPEG/WebP |
+| `seed`, `steps` | all | sampler seed (default 42) and steps (TripoSG and Hunyuan3D 50, TRELLIS.2 12, Hi3D 25; at most 200) |
+| `guidance` | triposg, hunyuan3d | CFG scale (default 7 / 5, 0..30) |
+| `response_format` | all | `glb` (default) or `stl` (the print step's binary STL, millimetres, Z up) |
+| `gufo.resolution` | all | TripoSG 256 / 512, Hunyuan3D 256 / 384 / 512, TRELLIS.2 512 / 1024 / 1536, Hi3D 512 / 1024 / 1536 |
+| `gufo.max_faces` | all | decimate to at most this many faces (default 200 000, 0 keeps all) |
+| `gufo.view_2` .. `gufo.view_4` | trellis2 | further views of the same object (base64 or data URL) |
+| `gufo.multi_mode` | trellis2 | `stochastic` (default) or `multidiffusion` for several views |
+| `gufo.texture`, `gufo.texture_size` | trellis2 | texture flow (server started with `--trellis2-texture`); 0 = vertex colours, else baked PBR textures |
+| `gufo.mesh` | hi3d, required | the coarse mesh to refine: base64 GLB or data URL (for example a `hunyuan3d` result) |
+| `gufo.print_ready` | all | return the print GLB (one watertight body, millimetres) instead of the model's mesh |
+| `gufo.print_height_mm` / `gufo.print_eye_height_mm` | all | print size: total height, or sole-to-eye height (default 28 mm); `gufo.print_eye_ratio` 0.5..1 |
+
+`GET /v1/models` lists the fields and options each model accepts; any other field returns 400
+before a job is queued. The job's `gufo.telemetry` carries the mesh statistics, timings, the
+print check (`watertight`, size in mm) and the attribution text the model licences ask for.
+
+Hi3D refines a mesh another model made. Run `hunyuan3d` (or `trellis2`) first, then send its
+GLB as `gufo.mesh` together with the same image to a `hi3d` server.
+
+### What the experimental contract does not cover yet
+
+- **One result file per job.** The fork's service returned the model GLB, a preview PNG, `print.stl`
+  and `print.glb` from one job. Here a job returns one file: `response_format` and
+  `gufo.print_ready` choose which, so the model GLB and the print files take separate jobs (and
+  separate runs of the model). The preview PNG is not returned.
+- **Extra images and meshes only as `gufo` strings.** `image` is the only media field. TRELLIS.2's
+  further views and Hi3D's coarse mesh are base64 strings in `gufo` options (no multipart upload,
+  no binary option type), so a 10 MB GLB travels as about 14 MB of JSON.
+- **No chaining between jobs.** The fork took `source_job` (the GLB of a finished job) for Hi3D;
+  the contract has `video_id` for videos but nothing for objects, and two models need two servers.
+- **No attribution field.** Hunyuan3D-2.1, Hi3D and DINOv3 (TRELLIS.2) ask for notices; they are in
+  the job telemetry, not in `GET /v1/models`.
+- Progress is covered (`MediaProgress`); the runners report one share of the whole job, so
+  `progress` rises steadily across phases.
 
 ## Models
 
@@ -80,17 +128,17 @@ millimetres) and a print GLB. It is CPU only and has no dependencies.
 ## Build with Gufo
 
 ```powershell
-# CPU (libraries, stub runners, tests)
+# CPU (libraries, probes, request checks, print step, tests); the providers report themselves
+# unavailable in this build
 cmake --preset windows-cpu-test -DGUFO_EXTENSION_DIRS=D:/path/to/3d-gufo-extension
-cmake --build --preset windows-cpu-test --target gufo3d_trellis2_texture_bake_test --parallel 4
+cmake --build --preset windows-cpu-test --target gufo3d_provider_object_runner_test --parallel 2
 ctest --test-dir build/windows-cpu-test -L gufo3d --output-on-failure
 
-# HIP (gfx1151): the GPU runners and the on-request GPU checks
+# HIP (gfx1151): gufo.exe with the four providers, and the on-request GPU checks
 cmake --preset windows-release -DBUILD_TESTING=ON -DGUFO_EXTENSION_DIRS=D:/path/to/3d-gufo-extension
-cmake --build build/windows-release --target gufo3d_hunyuan3d_gpu_test gufo3d_hi3d_gpu_test
+cmake --build build/windows-release --target gufo gufo3d_hunyuan3d_gpu_test gufo3d_hi3d_gpu_test
 ```
 
-On gufo-studio-windows also pass its `extensions-ours` folder in `GUFO_EXTENSION_DIRS`.
 Without zlib (upstream Gufo) the PNG textures are compressed by a small built-in deflate.
 
 ## Layout
@@ -105,22 +153,22 @@ Without zlib (upstream Gufo) the PNG textures are compressed by a small built-in
 | `src/core/mesh` | print step |
 | `tests/` | CPU tests (`ctest -L gufo3d`), PyTorch dump comparisons and GPU checks (built on request) |
 | `tools/` | weight converters and reference scripts |
-| `host/` | how a Gufo host serves these models |
+| `src/provider` | the `object_generation` providers: probes, request checks, print step, result |
+| `host/` | how gufo-studio-windows served version 0.1.0 (library kind) |
 
 ## Status and gaps
 
-- CPU: 25 tests without weights pass against Gufo v0.39.0 and gufo-studio-windows.
-- HIP (`gfx1151`, 4 Dec 2026): Hunyuan3D-2.1 at 512, seed 42 gives a bit-identical mesh to
-  the in-tree build of gufo-studio-windows (623 688 faces, 166 s). Hi3D refine to 1024 gives
-  the same form, not the same bits (Chamfer 0.13 % of the diagonal against the in-tree build,
-  0.12 % against PyTorch, 192 s). TripoSG and TRELLIS.2 are not yet compared on the GPU from
-  this repository.
-- Host: a gufo-studio-windows branch that builds `gufo serve objekt` from this repository
-  instead of its in-tree copies passes its CPU tests; the GPU check of that `gufo.exe` is
-  still to do.
-- Serving: needs a host with a 3D service (gufo-studio-windows) or a future Gufo 3D
-  capability; `gufo extension install` does not apply to library extensions.
-- Not tested: Linux, other GPUs, installing into a fresh prefix.
+- CPU: the model tests (25) and the provider tests (request checks, mapping, progress,
+  cancellation, print step, probes) run without weights against upstream Gufo `main`.
+- HIP (`gfx1151`, 4 Dec 2026, library build): Hunyuan3D-2.1 at 512, seed 42 gives a bit-identical
+  mesh to the in-tree build of gufo-studio-windows (623 688 faces, 166 s). Hi3D refine to 1024
+  gives the same form, not the same bits (Chamfer 0.13 % of the diagonal against the in-tree
+  build, 0.12 % against PyTorch, 192 s).
+- Not yet run: the four providers on the GPU through `gufo serve object-generation`, Linux,
+  other GPUs, `gufo extension install` as a module.
+- Version 0.1.0 was a `"kind": "library"` extension for hosts with their own 3D service
+  (gufo-studio-windows `gufo serve objekt`, see [host/README.md](host/README.md)); Gufo builds
+  before the experimental media capabilities cannot configure 0.2.0.
 
 ## Licence
 
@@ -134,4 +182,5 @@ are not included and keep their own licences.
 The Hunyuan3D-2.1 licence does not apply in the European Union, the United Kingdom and South
 Korea, and its use restrictions (sections 5(a) and 5(b), Acceptable Use Policy) bind
 everyone who uses the converted weights. Hi3D asks for "Powered by Hi3D 1.0" in products and
-TRELLIS.2 for "Built with DINOv3"; the runners return these texts as `attribution()`.
+TRELLIS.2 for "Built with DINOv3"; the runners return these texts as `attribution()`, and the
+providers put them into each job's telemetry.

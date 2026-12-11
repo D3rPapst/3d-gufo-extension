@@ -2,7 +2,14 @@
 
 Written with AI assistance (Claude Code).
 
-Gufo's extension API cannot add a capability, so the HTTP side of 3D lives in the host.
+> **Version 0.1.0 only.** Since 0.2.0 the models are providers of Gufo's experimental
+> `object_generation` capability and upstream Gufo serves them itself
+> (`gufo serve object-generation`, see the main README). This page describes the earlier library
+> build for gufo-studio-windows, whose Gufo base has no `object_generation` yet; such a host keeps
+> using 0.1.0.
+
+Before gufo-org/gufo#1832, Gufo's extension API could not add a capability, so the HTTP side of 3D
+lived in the host.
 
 ## gufo-studio-windows (`gufo serve objekt`)
 
@@ -32,13 +39,5 @@ only on request).
 
 ## Upstream Gufo
 
-Needs a core contract first. Sketch for a proposal (not filed):
-
-- capability `object_generation` in `registry.hpp`, the manifest check and the docs;
-- header `include/gufo/ext/object.hpp` with the runner contract of
-  `src/models/triposg/runner.hpp` (`ObjektRequest`, `ObjektResult`, progress callback,
-  cancel flag, `resolutions()`, `max_views()`, `needs_mesh()`, `attribution()`);
-- `Registry::AddObjectProvider`, and a `gufo serve` route `/v1/3d/generations` with the
-  asynchronous job store that gufo-org/gufo#1231 proposes for music.
-
-Related: gufo-org/gufo#1066 (new extension capabilities).
+Done upstream in gufo-org/gufo#1832 (`object_generation`, `include/gufo/ext/experimental/object_generation.hpp`,
+`POST /v1/3d/generations` as a job); version 0.2.0 of this repository registers the four models there.

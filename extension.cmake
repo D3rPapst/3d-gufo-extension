@@ -283,6 +283,36 @@ gufo3d_hip_model(gufo3d_hunyuan3d
   SOURCES src/models/hunyuan3d/pipeline.cpp src/models/hunyuan3d/runner.cpp
   LINK_LIBRARIES gufo3d_hunyuan3d_cpu gufo3d_triposg gufo_ext_runtime gufo_ext_hip hip::host)
 
+# object_generation providers (Gufo's experimental 3D capability, `gufo serve object-generation`,
+# POST /v1/3d/generations). gufo3d_provider is the registration target: probes, request checks,
+# the result encoding and the print step, all CPU. gufo3d_provider_hip adds the runner factories.
+gufo_extension_target(
+  NAME gufo3d_provider
+  SOURCES
+    src/provider/object_runner.cpp
+    src/provider/probe.cpp
+    src/provider/extension.cpp
+  LINK_LIBRARIES
+    gufo3d_mesh_print
+    gufo_ext_runtime
+    gufo_ext_core
+)
+gufo3d_public_root(gufo3d_provider)
+
+gufo_extension_target(
+  NAME gufo3d_provider_hip
+  SOURCES src/provider/provider_hip.cpp
+  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hi3d
+                 gufo_ext_runtime gufo_ext_hip hip::host
+)
+if(TARGET gufo3d_provider_hip)
+  target_compile_definitions(gufo3d_provider_hip PRIVATE ENGINE_ENABLE_HIP=1)
+  gufo3d_public_root(gufo3d_provider_hip)
+endif()
+
+gufo3d_test(gufo3d_provider_object_runner_test tests/provider/object_runner_test.cpp gufo3d_provider)
+gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_provider)
+
 # GPU checks (weights, minutes of GPU): built on request, run in a GPU pause
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"

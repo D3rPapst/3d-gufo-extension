@@ -1,0 +1,428 @@
+// gufo3d object_generation provider: host-side glue (see object_runner.hpp).
+// Written with AI assistance (Claude Code).
+#include "src/provider/object_runner.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <span>
+#include <stop_token>
+#include <thread>
+#include <utility>
+
+#include <gufo/ext/image.hpp>
+
+#include "src/core/mesh/print_ready.hpp"
+
+namespace gufo::models::gufo3d {
+namespace {
+
+using ext::OptionSpec;
+using ext::OptionType;
+using experimental::MediaSupport;
+
+constexpr const char* kViewOptions[kMaxExtraViews] = {"view_2", "view_3", "view_4"};
+constexpr int kMaxSteps = 200;
+constexpr double kMaxGuidance = 30.0;
+constexpr std::int64_t kMaxFaces = 5'000'000;
+constexpr std::int64_t kDefaultMaxFaces = 200'000;
+constexpr std::int64_t kMaxTextureSize = 4096;
+constexpr double kDefaultEyeHeightMm = 28.0;
+
+OptionSpec Option(const char* name, OptionType type, const char* help) {
+  return OptionSpec{.name = name, .type = type, .commands = {}, .help = help};
+}
+
+bool Fail(const std::string& name, std::string message, std::string* field, std::string* error) {
+  if (field) *field = name;
+  if (error) *error = std::move(message);
+  return false;
+}
+
+template <typename T>
+const T* Find(const ext::ParsedOptions& options, std::string_view name) {
+  return ext::FindOption<T>(options, name);
+}
+
+// Share of the whole job for a phase of the fork's runners (gufo serve objekt), so the job's
+// progress rises steadily instead of restarting at every phase.
+int ProgressPercent(std::string_view phase, std::uint64_t completed, std::uint64_t total) {
+  const double f = total > 0 ? std::clamp(static_cast<double>(completed) / static_cast<double>(total), 0.0, 1.0) : 0.0;
+  double lo = 0, hi = 100;
+  if (phase == "load") { lo = 0; hi = 1; }
+  else if (phase == "encode") { lo = 1; hi = 4; }
+  else if (phase == "denoise") { lo = 4; hi = 55; }
+  else if (phase == "structure") { lo = 4; hi = 20; }
+  else if (phase == "shape") { lo = 20; hi = 35; }
+  else if (phase == "upsample") { lo = 35; hi = 37; }
+  else if (phase == "shape_hq") { lo = 37; hi = 55; }
+  else if (phase == "texture") { lo = 60; hi = 90; }
+  else if (phase == "decode") { lo = 55; hi = 90; }
+  else if (phase == "mesh") { lo = 90; hi = 97; }
+  else if (phase == "export") { lo = 97; hi = 98; }
+  else if (phase == "print") { lo = 98; hi = 99; }
+  return static_cast<int>(lo + (hi - lo) * f);
+}
+
+std::string JsonString(std::string_view text) {
+  std::string out = "\"";
+  for (const char c : text) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          char buffer[8];
+          std::snprintf(buffer, sizeof buffer, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+          out += buffer;
+        } else {
+          out += c;
+        }
+    }
+  }
+  return out + "\"";
+}
+
+std::string JsonNumber(double value) {
+  if (!std::isfinite(value)) return "null";
+  char buffer[64];
+  std::snprintf(buffer, sizeof buffer, "%.6g", value);
+  return buffer;
+}
+
+// Decodes one image option (data URL or base64 PNG/JPEG/WebP) with Gufo's decoder.
+bool DecodeView(const std::string& name, const std::string& text, triposg::ObjektView* view,
+                std::string* field, std::string* error) {
+  const auto bytes = DecodeDataUrl(text);
+  if (!bytes || bytes->empty())
+    return Fail("gufo." + name, "gufo." + name + " must be a base64 image or a data URL", field, error);
+  try {
+    auto decoded = core::DecodeImageRgba(std::span<const std::uint8_t>(*bytes));
+    view->width = static_cast<int>(decoded.width);
+    view->height = static_cast<int>(decoded.height);
+    view->rgba = std::move(decoded.rgba);
+  } catch (const std::exception& e) {
+    return Fail("gufo." + name, "gufo." + name + ": " + e.what(), field, error);
+  }
+  return true;
+}
+
+bool PrintRequested(const experimental::ObjectGenerationRequest& request) {
+  if (request.format == "stl") return true;
+  const bool* print = Find<bool>(request.options, "print_ready");
+  return print != nullptr && *print;
+}
+
+}  // namespace
+
+std::string_view ProviderId(Model model) {
+  switch (model) {
+    case Model::kTriposg: return "triposg";
+    case Model::kTrellis2: return "trellis2";
+    case Model::kHunyuan3d: return "hunyuan3d";
+    case Model::kHi3d: return "hi3d";
+  }
+  return {};
+}
+
+std::string_view PublicModelId(Model model) {
+  return model == Model::kHunyuan3d ? std::string_view("hunyuan3d-2.1") : ProviderId(model);
+}
+
+experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
+  experimental::ObjectGenerationCapabilities c;
+  c.prompt = MediaSupport::kUnsupported;
+  c.image = MediaSupport::kRequired;
+  c.seed = true;
+  c.steps = true;
+  // TRELLIS.2 and Hi3D sample without classifier-free guidance.
+  c.guidance = model == Model::kTriposg || model == Model::kHunyuan3d;
+  // glb: the model's mesh (or the print GLB with print_ready); stl: the print step's STL.
+  c.formats = {"glb", "stl"};
+  auto& o = c.request_options;
+  const char* resolution_help =
+      model == Model::kTriposg    ? "Marching-cubes grid: 256 or 512 (default)"
+      : model == Model::kHunyuan3d ? "Decoding grid: 256, 384 or 512 (default)"
+      : model == Model::kHi3d      ? "Refinement ladder: 512, 1024 (default) or 1536"
+                                   : "512 (default; 256 runs as 512), or 1024 / 1536 when the 1024 flows are installed";
+  o.push_back(Option("resolution", OptionType::kInteger, resolution_help));
+  o.push_back(Option("max_faces", OptionType::kInteger, "Decimate the mesh to at most this many faces (default 200000, 0 = keep all)"));
+  if (model == Model::kTrellis2) {
+    o.push_back(Option("texture", OptionType::kBoolean,
+                       "Run the texture flow (needs a server started with --trellis2-texture)"));
+    o.push_back(Option("texture_size", OptionType::kInteger,
+                       "With texture: 0 = vertex colours, else baked PBR textures of this size (default 1024, max 4096)"));
+    o.push_back(Option("multi_mode", OptionType::kString,
+                       "Several views: stochastic (default) or multidiffusion"));
+    for (const char* name : kViewOptions)
+      o.push_back(Option(name, OptionType::kString,
+                         "A further view of the same object: base64 PNG with alpha or a data URL"));
+  }
+  if (model == Model::kHi3d)
+    o.push_back(Option("mesh", OptionType::kString,
+                       "Required: the coarse mesh to refine, base64 GLB or a data URL (for example a hunyuan3d-2.1 result)"));
+  o.push_back(Option("print_ready", OptionType::kBoolean,
+                     "Run the print step: one watertight body in millimetres (response_format stl always does)"));
+  o.push_back(Option("print_height_mm", OptionType::kNumber, "Print step: total height in mm (1..2000)"));
+  o.push_back(Option("print_eye_height_mm", OptionType::kNumber,
+                     "Print step: sole-to-eye height in mm (1..2000; default 28 when no height is given)"));
+  o.push_back(Option("print_eye_ratio", OptionType::kNumber, "Print step: eye height as share of the body height (0.5..1, default 0.93)"));
+  return c;
+}
+
+std::optional<std::vector<std::uint8_t>> DecodeDataUrl(std::string_view text) {
+  if (text.starts_with("data:")) {
+    const auto comma = text.find(',');
+    if (comma == std::string_view::npos || text.substr(0, comma).find(";base64") == std::string_view::npos)
+      return std::nullopt;
+    text.remove_prefix(comma + 1);
+  }
+  std::vector<std::uint8_t> out;
+  out.reserve(text.size() / 4 * 3);
+  std::uint32_t buffer = 0;
+  int bits = 0;
+  bool padding = false;
+  for (const char c : text) {
+    int value;
+    if (c >= 'A' && c <= 'Z') value = c - 'A';
+    else if (c >= 'a' && c <= 'z') value = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') value = c - '0' + 52;
+    else if (c == '+' || c == '-') value = 62;
+    else if (c == '/' || c == '_') value = 63;
+    else if (c == '=') { padding = true; continue; }
+    else if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+    else return std::nullopt;
+    if (padding) return std::nullopt;  // data after '='
+    buffer = (buffer << 6) | static_cast<std::uint32_t>(value);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<std::uint8_t>((buffer >> bits) & 0xFFu));
+    }
+  }
+  if (bits >= 6) return std::nullopt;  // one dangling character is not base64
+  return out;
+}
+
+ObjectRunner::ObjectRunner(Model model, std::unique_ptr<triposg::ObjektRunner> runner, PrintTuning tuning)
+    : model_(model), runner_(std::move(runner)), tuning_(tuning) {}
+
+experimental::ObjectGenerationCapabilities ObjectRunner::Capabilities() const {
+  return CapabilitiesFor(model_);
+}
+
+std::string ObjectRunner::ModelId() const { return std::string(PublicModelId(model_)); }
+
+bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& request, triposg::ObjektRequest* out,
+                              std::string* field, std::string* error) const {
+  triposg::ObjektRequest& r = *out;
+  if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
+    return Fail("image", "this model requires 'image'", field, error);
+  r.rgba = request.image->rgba;
+  r.width = request.image->width;
+  r.height = request.image->height;
+
+  r.steps = request.steps.value_or(runner_->default_steps());
+  if (r.steps < 1 || r.steps > kMaxSteps)
+    return Fail("steps", "steps must be 1.." + std::to_string(kMaxSteps), field, error);
+  r.guidance = request.guidance.value_or(runner_->default_guidance());
+  if (!(r.guidance >= 0.0f && r.guidance <= static_cast<float>(kMaxGuidance)))
+    return Fail("guidance", "guidance must be 0..30", field, error);
+  r.seed = request.seed.value_or(42);
+
+  const auto& o = request.options;
+  r.resolution = runner_->default_resolution();
+  if (const auto* v = Find<std::int64_t>(o, "resolution")) {
+    const auto allowed = runner_->resolutions();
+    if (std::find(allowed.begin(), allowed.end(), *v) == allowed.end()) {
+      std::string list;
+      for (std::size_t i = 0; i < allowed.size(); ++i)
+        list += (i == 0 ? "" : (i + 1 == allowed.size() ? " or " : ", ")) + std::to_string(allowed[i]);
+      return Fail("gufo.resolution", "gufo.resolution must be " + list + " for " + ModelId(), field, error);
+    }
+    r.resolution = static_cast<int>(*v);
+  }
+  r.max_faces = static_cast<int>(kDefaultMaxFaces);
+  if (const auto* v = Find<std::int64_t>(o, "max_faces")) {
+    if (*v < 0 || *v > kMaxFaces)
+      return Fail("gufo.max_faces", "gufo.max_faces must be 0..5000000", field, error);
+    r.max_faces = static_cast<int>(*v);
+  }
+  r.preview = false;  // the contract returns one file; no preview PNG
+
+  if (model_ == Model::kTrellis2) {
+    if (const auto* v = Find<bool>(o, "texture")) r.texture = *v;
+    if (const auto* v = Find<std::int64_t>(o, "texture_size")) {
+      if (*v < 0 || *v > kMaxTextureSize)
+        return Fail("gufo.texture_size", "gufo.texture_size must be 0..4096", field, error);
+      r.texture_size = static_cast<int>(*v);
+    }
+    if (const auto* v = Find<std::string>(o, "multi_mode")) {
+      if (*v != "stochastic" && *v != "multidiffusion")
+        return Fail("gufo.multi_mode", "gufo.multi_mode must be \"stochastic\" or \"multidiffusion\"", field, error);
+      r.multi_mode = *v;
+    }
+    for (const char* name : kViewOptions) {
+      if (const auto* v = Find<std::string>(o, name)) {
+        triposg::ObjektView view;
+        if (!DecodeView(name, *v, &view, field, error)) return false;
+        r.more_views.push_back(std::move(view));
+      }
+    }
+    if (static_cast<int>(r.more_views.size()) + 1 > runner_->max_views())
+      return Fail("gufo.view_2", "this model takes at most " + std::to_string(runner_->max_views()) + " views", field, error);
+  }
+  if (model_ == Model::kHi3d) {
+    const auto* mesh = Find<std::string>(o, "mesh");
+    if (mesh == nullptr)
+      return Fail("gufo.mesh", "hi3d requires gufo.mesh: the coarse mesh as base64 GLB or data URL", field, error);
+    auto bytes = DecodeDataUrl(*mesh);
+    if (!bytes || bytes->size() < 20 || !std::equal(bytes->begin(), bytes->begin() + 4, "glTF"))
+      return Fail("gufo.mesh", "gufo.mesh must be a binary glTF (GLB), base64 or data URL", field, error);
+    r.mesh_glb = std::move(*bytes);
+  }
+
+  r.print_ready = PrintRequested(request);
+  if (const auto* v = Find<double>(o, "print_height_mm")) {
+    if (!std::isfinite(*v) || *v < 1.0 || *v > 2000.0)
+      return Fail("gufo.print_height_mm", "gufo.print_height_mm must be 1..2000", field, error);
+    r.print_height_mm = *v;
+  }
+  if (const auto* v = Find<double>(o, "print_eye_height_mm")) {
+    if (!std::isfinite(*v) || *v < 1.0 || *v > 2000.0)
+      return Fail("gufo.print_eye_height_mm", "gufo.print_eye_height_mm must be 1..2000", field, error);
+    r.print_eye_height_mm = *v;
+  }
+  if (r.print_height_mm > 0 && r.print_eye_height_mm > 0)
+    return Fail("gufo.print_eye_height_mm", "give gufo.print_height_mm or gufo.print_eye_height_mm, not both", field, error);
+  if (const auto* v = Find<double>(o, "print_eye_ratio")) {
+    if (!(*v >= 0.5 && *v <= 1.0))
+      return Fail("gufo.print_eye_ratio", "gufo.print_eye_ratio must be 0.5..1", field, error);
+    r.print_eye_ratio = *v;
+  }
+  const bool print_fields = r.print_height_mm > 0 || r.print_eye_height_mm > 0 || Find<double>(o, "print_eye_ratio");
+  if (print_fields && !r.print_ready)
+    return Fail("gufo.print_ready", "print sizes need gufo.print_ready true or response_format stl", field, error);
+  if (r.print_ready && r.print_height_mm <= 0 && r.print_eye_height_mm <= 0) r.print_eye_height_mm = kDefaultEyeHeightMm;
+  r.print_format = request.format == "stl" ? "stl" : "glb";
+  return true;
+}
+
+bool ObjectRunner::ValidateRequest(const experimental::ObjectGenerationRequest& request, std::string* field,
+                                   std::string* error) const {
+  triposg::ObjektRequest mapped;
+  return MapRequest(request, &mapped, field, error);
+}
+
+bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request,
+                            const ext::CancellationCheck& is_cancelled, const experimental::MediaProgress& progress,
+                            experimental::ObjectGenerationResult* result, std::string* error) {
+  triposg::ObjektRequest r;
+  std::string field;
+  if (!MapRequest(request, &r, &field, error)) return false;
+
+  std::atomic<bool> cancel{false};
+  // The runners poll an atomic flag; the host asks through a callback.
+  std::jthread watcher;
+  if (is_cancelled) {
+    watcher = std::jthread([&cancel, &is_cancelled](std::stop_token stop) {
+      while (!stop.stop_requested()) {
+        if (is_cancelled()) {
+          cancel.store(true);
+          return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+    });
+  }
+  const bool whole_job = runner_->whole_job_progress();
+  int reported = 0;
+  const auto report = [&](const std::string& phase, int completed, int total) {
+    int percent = whole_job && phase != "print"
+                      ? (total > 0 ? static_cast<int>(100LL * std::clamp(completed, 0, total) / total) : 0)
+                      : ProgressPercent(phase, static_cast<std::uint64_t>(std::max(completed, 0)),
+                                        static_cast<std::uint64_t>(std::max(total, 0)));
+    reported = std::max(reported, std::clamp(percent, 0, 99));
+    if (progress && !progress(phase, static_cast<std::uint64_t>(reported), 100)) cancel.store(true);
+  };
+
+  triposg::ObjektResult out;
+  const auto started = std::chrono::steady_clock::now();
+  if (!runner_->Run(r, report, &cancel, &out, error)) {
+    if (cancel.load() && error && error->empty()) *error = "the job was cancelled";
+    return false;
+  }
+  if (cancel.load()) {
+    if (error) *error = "the job was cancelled";
+    return false;
+  }
+
+  std::string print_json;
+  if (r.print_ready) {
+    mesh::PrintOptions po;
+    if (tuning_.grid > 0) po.grid = tuning_.grid;
+    po.height_mm = r.print_height_mm;
+    po.eye_height_mm = r.print_eye_height_mm;
+    po.eye_ratio = r.print_eye_ratio;
+    po.cancel = &cancel;
+    po.progress = [&](int done, int total) { report("print", done, total); };
+    if (out.print_source.indices.empty()) {
+      if (error) *error = "the model returned no mesh for the print step";
+      return false;
+    }
+    mesh::PrintResult pr;
+    if (!mesh::make_print_ready(out.print_source, po, &pr, error)) return false;
+    out.print_source = {};
+    result->data = r.print_format == "stl"
+                       ? mesh::write_stl(pr.mesh)
+                       : mesh::write_print_glb(pr.mesh, pr.stats.scale != 1.0 ? 0.001 : 1.0);
+    const auto& s = pr.stats;
+    print_json = std::string("{\"format\":") + JsonString(r.print_format) +
+                 ",\"size_mm\":[" + JsonNumber(s.size[0]) + "," + JsonNumber(s.size[1]) + "," + JsonNumber(s.size[2]) +
+                 "],\"scale\":" + JsonNumber(s.scale) + ",\"volume\":" + JsonNumber(s.volume) +
+                 ",\"faces\":" + std::to_string(s.faces) + ",\"vertices\":" + std::to_string(s.vertices) +
+                 ",\"watertight\":" + (s.check.watertight ? "true" : "false") +
+                 ",\"bodies\":" + std::to_string(s.check.bodies) +
+                 ",\"check\":" + JsonString(mesh::check_line(s.check)) +
+                 ",\"seconds\":" + JsonNumber(s.seconds) + "}";
+  } else {
+    result->data = std::move(out.glb);
+  }
+  out.glb.clear();
+  out.print_source = {};
+  result->seed = r.seed;
+
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  std::string t = "{\"model\":" + JsonString(ModelId());
+  t += ",\"capability\":" + JsonString(runner_->capability_note());
+  t += ",\"steps\":" + std::to_string(r.steps) + ",\"resolution\":" + std::to_string(out.resolution > 0 ? out.resolution : r.resolution);
+  t += ",\"views\":" + std::to_string(1 + r.more_views.size());
+  t += ",\"vertices\":" + std::to_string(out.vertices) + ",\"faces\":" + std::to_string(out.faces);
+  t += ",\"faces_before_decimation\":" + std::to_string(out.faces_before_decimation);
+  t += ",\"closed\":" + std::string(out.closed ? "true" : "false") + ",\"volume\":" + JsonNumber(out.volume);
+  t += ",\"bbox_min\":[" + JsonNumber(out.bbox_min[0]) + "," + JsonNumber(out.bbox_min[1]) + "," + JsonNumber(out.bbox_min[2]) + "]";
+  t += ",\"bbox_max\":[" + JsonNumber(out.bbox_max[0]) + "," + JsonNumber(out.bbox_max[1]) + "," + JsonNumber(out.bbox_max[2]) + "]";
+  if (out.tokens > 0) t += ",\"tokens\":" + std::to_string(out.tokens);
+  t += ",\"seconds_encode\":" + JsonNumber(out.seconds_encode) + ",\"seconds_denoise\":" + JsonNumber(out.seconds_denoise);
+  t += ",\"seconds_decode\":" + JsonNumber(out.seconds_decode) + ",\"seconds_mesh\":" + JsonNumber(out.seconds_mesh);
+  t += ",\"seconds_total\":" + JsonNumber(seconds);
+  if (const std::string a = runner_->attribution(); !a.empty()) t += ",\"attribution\":" + JsonString(a);
+  if (!print_json.empty()) t += ",\"print\":" + print_json;
+  t += "}";
+  result->telemetry_json = std::move(t);
+  return true;
+}
+
+std::unique_ptr<experimental::ObjectGenerationRunner> CreateObjectRunner(
+    Model model, std::unique_ptr<triposg::ObjektRunner> runner) {
+  if (!runner) return nullptr;
+  return std::make_unique<ObjectRunner>(model, std::move(runner));
+}
+
+}  // namespace gufo::models::gufo3d

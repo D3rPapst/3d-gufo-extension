@@ -1,14 +1,81 @@
 {
   "schema": 1,
   "name": "gufo3d",
-  "kind": "library",
-  "version": "0.1.0",
-  "api_version": ">= 0.3.0",
+  "version": "0.2.0",
+  "api_version": ">= 0.3.82",
+  "entry": "gufo3d_register",
+  "registration_target": "gufo3d_provider",
   "depends": [],
   "platforms": [
     "windows"
   ],
+  "providers": [
+    {
+      "id": "triposg",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.triposg"
+      ],
+      "model_ids": [
+        "triposg"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_triposg_provider_register"
+    },
+    {
+      "id": "trellis2",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.trellis2"
+      ],
+      "model_ids": [
+        "trellis2"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_trellis2_provider_register"
+    },
+    {
+      "id": "hunyuan3d",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.hunyuan3d"
+      ],
+      "model_ids": [
+        "hunyuan3d-2.1"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_hunyuan3d_provider_register"
+    },
+    {
+      "id": "hi3d",
+      "capability": "object_generation",
+      "keys": [
+        "diffusers:Sparc3DPipeline"
+      ],
+      "model_ids": [
+        "hi3d"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_hi3d_provider_register"
+    }
+  ],
+  "options": [
+    {
+      "name": "--trellis2-texture",
+      "type": "boolean",
+      "commands": [
+        "serve object-generation"
+      ],
+      "providers": [
+        "trellis2"
+      ],
+      "help": "Also load the TRELLIS.2 texture flow and decoder, so requests can ask for gufo.texture"
+    }
+  ],
   "targets": {
+    "gufo3d_provider": {
+      "requires": []
+    },
     "gufo3d_xatlas": {
       "requires": []
     },
@@ -217,6 +284,11 @@
         "hip"
       ]
     },
+    "gufo3d_provider_hip": {
+      "requires": [
+        "hip"
+      ]
+    },
     "gufo3d_hi3d_gpu_test": {
       "requires": [
         "hip",
@@ -227,6 +299,18 @@
     "gufo3d_hunyuan3d_gpu_test": {
       "requires": [
         "hip",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_provider_object_runner_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_provider_probe_test": {
+      "requires": [
         "testing"
       ],
       "role": "test"
@@ -250,5 +334,10 @@
     "licenses/triposg.txt",
     "licenses/xatlas.txt",
     "third_party/xatlas/LICENSE"
-  ]
+  ],
+  "docs": {
+    "title": "gufo3d: image to 3D",
+    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D snapshot; one image (TRELLIS.2: up to 4 views, Hi3D: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations)",
+    "guide": "README.md"
+  }
 }
