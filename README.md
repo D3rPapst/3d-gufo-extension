@@ -12,8 +12,10 @@ height in millimetres. No Python and no PyTorch at run time.
 **Status: development, version 0.2.0 (December 2026).** The four models are providers of Gufo's
 experimental `object_generation` capability (`gufo serve object-generation`,
 `POST /v1/3d/generations`), added upstream in gufo-org/gufo#1832. The CPU part (probes, request
-checks, print step, result encoding) builds and its tests pass against upstream Gufo `main`; the
-GPU run through the new route is still to do (see [Status and gaps](#status-and-gaps)).
+checks, print step, result encoding) builds and its tests pass against upstream Gufo `main`. GPU
+run through the new route (gfx1151, Windows, 2026-12-11): TripoSG, TRELLIS.2 (model and print GLB)
+and Hunyuan3D-2.1 bit-identical to 0.1.0, Hi3D the same form (F-score@0.005 0.9998); TripoSG 93 s,
+TRELLIS.2 at 512 33 s, Hunyuan3D-2.1 169 s, Hi3D at 1024 214 s.
 
 | Item | Value |
 | --- | --- |
@@ -164,7 +166,7 @@ Without zlib (upstream Gufo) the PNG textures are compressed by a small built-in
   mesh to the in-tree build of gufo-studio-windows (623 688 faces, 166 s). Hi3D refine to 1024
   gives the same form, not the same bits (Chamfer 0.13 % of the diagonal against the in-tree
   build, 0.12 % against PyTorch, 192 s).
-- Not yet run: the four providers on the GPU through `gufo serve object-generation`, Linux,
+- Not yet run: Linux,
   other GPUs, `gufo extension install` as a module.
 - Version 0.1.0 was a `"kind": "library"` extension for hosts with their own 3D service
   (gufo-studio-windows `gufo serve objekt`, see [host/README.md](host/README.md)); Gufo builds
