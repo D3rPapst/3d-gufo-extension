@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include <gufo/ext/image.hpp>
+
 #include "src/models/gufo3d/qi/preview_hook.hpp"
 
 namespace gufo::models::gufo3d_qi {
