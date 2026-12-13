@@ -84,6 +84,18 @@ int main() {
   const fs::path not_hi3d = root / "diffusers";
   WriteText(not_hi3d / "model_index.json", "{\"_class_name\":\"StableDiffusionPipeline\"}");
   Expect(!g::ProbeHi3d(not_hi3d.string()), "other diffusers snapshot not claimed");
+  Expect(!g::ProbeDirect3dV3(not_hi3d.string()) && !g::ProbeDirect3dV3(hi3d.string()), "direct3d ignores other snapshots");
+
+  const fs::path d3 = root / "Direct3D-V3-1.1";
+  WriteText(d3 / "model_index.json",
+            "{\"_class_name\":\"Direct3DV3Pipeline\",\"image_encoder\":\"facebook/dinov3-vith16plus-pretrain-lvd1689m\","
+            "\"shape_transformers_512\":\"shape_transformers_512\",\"shape_transformers_1024\":\"shape_transformers_1024\"}");
+  Expect(g::ProbeDirect3dV3(d3.string()) && !g::ProbeHi3d(d3.string()), "direct3d probe");
+  Expect(!g::ResolveDirect3dV3(d3.string(), &error) && error.find("shape_transformers_512") != std::string::npos,
+         "direct3d resolver: missing stage");
+  WriteSafetensors(d3 / "shape_transformers_512" / "model.safetensors", "{}");
+  WriteText(d3 / "shape_transformers_512" / "config.json", "{}");
+  Expect(g::ResolveDirect3dV3(d3.string(), &error), "direct3d complete: " + error);
 
   std::error_code ec;
   fs::remove_all(root, ec);

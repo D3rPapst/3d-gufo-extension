@@ -62,7 +62,17 @@ fs::path Trellis2Part(const fs::path& dir, const char* part) {
   return dir / (std::string("trellis2-") + part + ".safetensors");
 }
 
-bool Hi3dIndex(const fs::path& dir) {
+// model_index.json of a diffusers-style snapshot whose _class_name is `cls` and which names
+// the components `a` and `b`.
+bool PipelineIndex(const fs::path& dir, const char* cls, const char* a, const char* b);
+
+bool Hi3dIndex(const fs::path& dir) { return PipelineIndex(dir, "Sparc3DPipeline", "transformer_1024", "transformer_512"); }
+
+bool Direct3dIndex(const fs::path& dir) {
+  return PipelineIndex(dir, "Direct3DV3Pipeline", "shape_transformers_512", "image_encoder");
+}
+
+bool PipelineIndex(const fs::path& dir, const char* cls, const char* a, const char* b) {
   const fs::path index = dir / "model_index.json";
   if (!IsFile(index)) return false;
   std::ifstream in(index, std::ios::binary);
@@ -70,8 +80,8 @@ bool Hi3dIndex(const fs::path& dir) {
   if (text.size() > (1u << 20)) return false;
   try {
     const json::Value root = json::parse(text);
-    return root.is_object() && root.member_str("_class_name") == "Sparc3DPipeline" &&
-           root.find("transformer_1024") != nullptr && root.find("transformer_512") != nullptr;
+    return root.is_object() && root.member_str("_class_name") == cls && root.find(a) != nullptr &&
+           root.find(b) != nullptr;
   } catch (const std::exception&) {
     return false;
   }
@@ -145,6 +155,20 @@ bool ResolveHi3d(std::string_view model_root, std::string* error) {
     return SetError(error, "Hi3D: " + dir.string() + " is not a hi3d-official/Hi3Dv1.0 snapshot (model_index.json)");
   for (const char* f : kHi3dFiles)
     if (!IsFile(dir / f)) return SetError(error, "Hi3D snapshot incomplete, missing " + (dir / f).string());
+  return true;
+}
+
+bool ProbeDirect3dV3(std::string_view model_root) {
+  const fs::path dir = PathOf(model_root);
+  return IsDirectory(dir) && Direct3dIndex(dir);
+}
+
+bool ResolveDirect3dV3(std::string_view model_root, std::string* error) {
+  const fs::path dir = PathOf(model_root);
+  if (!IsDirectory(dir) || !Direct3dIndex(dir))
+    return SetError(error, "Direct3D-V3: " + dir.string() + " is not a wushuang98/Direct3D-V3-1.1 snapshot (model_index.json)");
+  for (const char* f : {"shape_transformers_512/model.safetensors", "shape_transformers_512/config.json"})
+    if (!IsFile(dir / f)) return SetError(error, "Direct3D-V3 snapshot incomplete, missing " + (dir / f).string());
   return true;
 }
 

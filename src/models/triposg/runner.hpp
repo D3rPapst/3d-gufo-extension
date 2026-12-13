@@ -42,8 +42,10 @@ struct ObjektRequest {
     double print_eye_height_mm = 0;    // sole to eyes, eyes at print_eye_ratio of the height
     double print_eye_ratio = 0.93;
     std::string print_format = "both";   // stl | glb | both
-    // Hi3D (mesh refiner): the coarse mesh as GLB bytes (`mesh` or the result of `source_job`).
+    // Hi3D / Direct3D-V3 (mesh refiners): the coarse mesh as GLB bytes (`mesh` or the result of `source_job`).
     std::vector<std::uint8_t> mesh_glb;
+    // Direct3D-V3: most sparse tokens per stage (0 = the model's default, 180 000).
+    int max_tokens = 0;
 };
 
 struct ObjektResult {

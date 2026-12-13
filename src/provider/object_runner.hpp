@@ -1,6 +1,6 @@
 // gufo3d as an `object_generation` provider (Gufo's experimental media capability,
 // <gufo/ext/experimental/object_generation.hpp>): the host-side glue between the core contract
-// and the four model runners (triposg::ObjektRunner).
+// and the five model runners (triposg::ObjektRunner).
 //
 // Everything here is CPU code without HIP, so it builds and is tested in a CPU build with a fake
 // runner: the per-model field declarations (Capabilities), the request checks the host runs
@@ -26,7 +26,7 @@ namespace gufo::models::gufo3d {
 
 namespace experimental = gufo::ext::experimental;
 
-enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHi3d };
+enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHi3d, kDirect3dV3 };
 
 /// Provider ID (manifest `providers[].id`) and public model ID of a model.
 [[nodiscard]] std::string_view ProviderId(Model model);

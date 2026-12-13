@@ -147,6 +147,9 @@ void TestCapabilities() {
   const auto hi3d = g::CapabilitiesFor(g::Model::kHi3d);
   Expect(!hi3d.guidance && HasOption(hi3d, "mesh") && !HasOption(hi3d, "view_2"), "hi3d options");
   Expect(g::CapabilitiesFor(g::Model::kHunyuan3d).guidance, "hunyuan3d guidance");
+  const auto d3 = g::CapabilitiesFor(g::Model::kDirect3dV3);
+  Expect(d3.guidance && HasOption(d3, "mesh") && HasOption(d3, "max_tokens") && !HasOption(d3, "view_2"), "direct3d-v3 options");
+  Expect(g::PublicModelId(g::Model::kDirect3dV3) == "direct3d-v3" && g::ProviderId(g::Model::kDirect3dV3) == "direct3d", "direct3d ids");
   Expect(g::PublicModelId(g::Model::kHunyuan3d) == "hunyuan3d-2.1" && g::ProviderId(g::Model::kHunyuan3d) == "hunyuan3d", "ids");
   for (const auto& option : trellis.request_options)
     Expect(option.name.find('-') == std::string::npos, "request option names have no dashes: " + option.name);
@@ -194,6 +197,16 @@ void TestValidation() {
   Expect(Invalid(*hi3d, r) == "gufo.mesh", "hi3d mesh must be GLB");
   r = Request(); r.options.emplace("mesh", "data:model/gltf-binary;base64," + Base64(kFakeGlb));
   Expect(Invalid(*hi3d, r) == "<accepted>", "hi3d with GLB");
+
+  const auto d3 = Make(g::Model::kDirect3dV3, &seen);
+  Expect(Invalid(*d3, Request()) == "gufo.mesh", "direct3d-v3 needs a mesh");
+  const std::string glb = "data:model/gltf-binary;base64," + Base64(kFakeGlb);
+  r = Request(); r.options.emplace("mesh", glb); r.options.emplace("max_tokens", std::int64_t{180001});
+  Expect(Invalid(*d3, r) == "gufo.max_tokens", "max_tokens above 180000");
+  r = Request(); r.options.emplace("mesh", glb); r.options.emplace("max_faces", std::int64_t{5000});
+  Expect(Invalid(*d3, r) == "gufo.max_faces", "direct3d max_faces below 10000");
+  r = Request(); r.options.emplace("mesh", glb); r.options.emplace("max_tokens", std::int64_t{50000});
+  Expect(Invalid(*d3, r) == "<accepted>", "direct3d-v3 with GLB and max_tokens");
 
   const auto trellis = Make(g::Model::kTrellis2, &seen, 2);
   r = Request(); r.options.emplace("multi_mode", std::string("average"));

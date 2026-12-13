@@ -7,6 +7,7 @@
 //   hunyuan3d  one file, metadata gufo.hunyuan3d.format   (tools/hunyuan3d/convert_to_gufo.py)
 //   trellis2   a directory with trellis2-<part>.safetensors, metadata gufo.trellis2.format
 //   hi3d       the hi3d-official/Hi3Dv1.0 snapshot directory
+//   direct3d   the wushuang98/Direct3D-V3-1.1 snapshot directory (Direct3DV3Pipeline model_index.json)
 // Written with AI assistance (Claude Code).
 #ifndef GUFO3D_PROVIDER_PROBE_HPP_
 #define GUFO3D_PROVIDER_PROBE_HPP_
@@ -24,6 +25,8 @@ namespace gufo::models::gufo3d {
 [[nodiscard]] bool ResolveTrellis2(std::string_view model_root, std::string* error);
 [[nodiscard]] bool ProbeHi3d(std::string_view model_root);
 [[nodiscard]] bool ResolveHi3d(std::string_view model_root, std::string* error);
+[[nodiscard]] bool ProbeDirect3dV3(std::string_view model_root);
+[[nodiscard]] bool ResolveDirect3dV3(std::string_view model_root, std::string* error);
 
 /// The `__metadata__` value of `key` in a safetensors header, or "" (missing file, no such key,
 /// header over 64 MiB). Reads the header only.

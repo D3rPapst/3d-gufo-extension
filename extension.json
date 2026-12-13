@@ -57,6 +57,18 @@
       ],
       "target": "gufo3d_provider_hip",
       "entry": "gufo3d_hi3d_provider_register"
+    },
+    {
+      "id": "direct3d",
+      "capability": "object_generation",
+      "keys": [
+        "diffusers:Direct3DV3Pipeline"
+      ],
+      "model_ids": [
+        "direct3d-v3"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_direct3d_provider_register"
     }
   ],
   "options": [
@@ -70,6 +82,17 @@
         "trellis2"
       ],
       "help": "Also load the TRELLIS.2 texture flow and decoder, so requests can ask for gufo.texture"
+    },
+    {
+      "name": "--direct3d-image-encoder",
+      "type": "path",
+      "commands": [
+        "serve object-generation"
+      ],
+      "providers": [
+        "direct3d"
+      ],
+      "help": "Direct3D-V3: the facebook/dinov3-vith16plus-pretrain-lvd1689m snapshot (default: searched next to the model snapshot)"
     }
   ],
   "targets": {
@@ -92,6 +115,9 @@
       "requires": []
     },
     "gufo3d_hunyuan3d_cpu": {
+      "requires": []
+    },
+    "gufo3d_direct3d_v3_cpu": {
       "requires": []
     },
     "gufo3d_runner_stubs": {
@@ -259,6 +285,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_direct3d_v3_cpu_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_qi_hip": {
       "requires": [
         "hip"
@@ -284,6 +316,11 @@
         "hip"
       ]
     },
+    "gufo3d_direct3d_v3": {
+      "requires": [
+        "hip"
+      ]
+    },
     "gufo3d_provider_hip": {
       "requires": [
         "hip"
@@ -297,6 +334,13 @@
       "role": "test"
     },
     "gufo3d_hunyuan3d_gpu_test": {
+      "requires": [
+        "hip",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_direct3d_v3_gpu_test": {
       "requires": [
         "hip",
         "testing"
@@ -322,6 +366,7 @@
     "licenses/clip.txt",
     "licenses/dinov2.txt",
     "licenses/dinov3.txt",
+    "licenses/direct3d-v3.txt",
     "licenses/flexicubes.txt",
     "licenses/hi3d-authors.txt",
     "licenses/hi3d-notice.txt",
@@ -337,7 +382,7 @@
   ],
   "docs": {
     "title": "gufo3d: image to 3D",
-    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D snapshot; one image (TRELLIS.2: up to 4 views, Hi3D: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations)",
+    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations)",
     "guide": "README.md"
   }
 }

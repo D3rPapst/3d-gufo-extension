@@ -29,6 +29,9 @@ constexpr int kMaxSteps = 200;
 constexpr double kMaxGuidance = 30.0;
 constexpr std::int64_t kMaxFaces = 5'000'000;
 constexpr std::int64_t kDefaultMaxFaces = 200'000;
+constexpr std::int64_t kDirect3dDefaultFaces = 4'000'000;   // DEFAULT_TARGET_FACES of Direct3D-V3
+constexpr std::int64_t kDirect3dMinFaces = 10'000;
+constexpr std::int64_t kDirect3dMaxTokens = 180'000;
 constexpr std::int64_t kMaxTextureSize = 4096;
 constexpr double kDefaultEyeHeightMm = 28.0;
 
@@ -127,12 +130,15 @@ std::string_view ProviderId(Model model) {
     case Model::kTrellis2: return "trellis2";
     case Model::kHunyuan3d: return "hunyuan3d";
     case Model::kHi3d: return "hi3d";
+    case Model::kDirect3dV3: return "direct3d";
   }
   return {};
 }
 
 std::string_view PublicModelId(Model model) {
-  return model == Model::kHunyuan3d ? std::string_view("hunyuan3d-2.1") : ProviderId(model);
+  if (model == Model::kHunyuan3d) return "hunyuan3d-2.1";
+  if (model == Model::kDirect3dV3) return "direct3d-v3";
+  return ProviderId(model);
 }
 
 experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
@@ -142,7 +148,7 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
   c.seed = true;
   c.steps = true;
   // TRELLIS.2 and Hi3D sample without classifier-free guidance.
-  c.guidance = model == Model::kTriposg || model == Model::kHunyuan3d;
+  c.guidance = model == Model::kTriposg || model == Model::kHunyuan3d || model == Model::kDirect3dV3;
   // glb: the model's mesh (or the print GLB with print_ready); stl: the print step's STL.
   c.formats = {"glb", "stl"};
   auto& o = c.request_options;
@@ -150,9 +156,14 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
       model == Model::kTriposg    ? "Marching-cubes grid: 256 or 512 (default)"
       : model == Model::kHunyuan3d ? "Decoding grid: 256, 384 or 512 (default)"
       : model == Model::kHi3d      ? "Refinement ladder: 512, 1024 (default) or 1536"
+      : model == Model::kDirect3dV3 ? "Last stage of the cascade: 512, 1024 (default) or 1536 (when shape_transformers_1536 is installed)"
                                    : "512 (default; 256 runs as 512), or 1024 / 1536 when the 1024 flows are installed";
   o.push_back(Option("resolution", OptionType::kInteger, resolution_help));
-  o.push_back(Option("max_faces", OptionType::kInteger, "Decimate the mesh to at most this many faces (default 200000, 0 = keep all)"));
+  if (model == Model::kDirect3dV3)
+    o.push_back(Option("max_faces", OptionType::kInteger,
+                       "Simplify the final mesh to at most this many faces (default 4000000 like the original, 10000..5000000, 0 = keep all)"));
+  else
+    o.push_back(Option("max_faces", OptionType::kInteger, "Decimate the mesh to at most this many faces (default 200000, 0 = keep all)"));
   if (model == Model::kTrellis2) {
     o.push_back(Option("texture", OptionType::kBoolean,
                        "Run the texture flow (needs a server started with --trellis2-texture)"));
@@ -164,9 +175,16 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
       o.push_back(Option(name, OptionType::kString,
                          "A further view of the same object: base64 PNG with alpha or a data URL"));
   }
-  if (model == Model::kHi3d)
+  if (model == Model::kHi3d || model == Model::kDirect3dV3)
     o.push_back(Option("mesh", OptionType::kString,
-                       "Required: the coarse mesh to refine, base64 GLB or a data URL (for example a hunyuan3d-2.1 result)"));
+                       model == Model::kHi3d
+                           ? "Required: the coarse mesh to refine, base64 GLB or a data URL (for example a hunyuan3d-2.1 result)"
+                           : "Required: the coarse mesh, aligned with the image (Y up, front towards +Z), base64 GLB or a data URL "
+                             "(for example a hunyuan3d-2.1 result of the same image)"));
+  if (model == Model::kDirect3dV3)
+    o.push_back(Option("max_tokens", OptionType::kInteger,
+                       "Most sparse tokens (8^3 SDF patches) per stage, 1..180000 (default 180000); fewer save memory and time, "
+                       "the mesh is shrunk to fit"));
   o.push_back(Option("print_ready", OptionType::kBoolean,
                      "Run the print step: one watertight body in millimetres (response_format stl always does)"));
   o.push_back(Option("print_height_mm", OptionType::kNumber, "Print step: total height in mm (1..2000)"));
@@ -248,10 +266,12 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
     }
     r.resolution = static_cast<int>(*v);
   }
-  r.max_faces = static_cast<int>(kDefaultMaxFaces);
+  r.max_faces = static_cast<int>(model_ == Model::kDirect3dV3 ? kDirect3dDefaultFaces : kDefaultMaxFaces);
   if (const auto* v = Find<std::int64_t>(o, "max_faces")) {
     if (*v < 0 || *v > kMaxFaces)
       return Fail("gufo.max_faces", "gufo.max_faces must be 0..5000000", field, error);
+    if (model_ == Model::kDirect3dV3 && *v != 0 && *v < kDirect3dMinFaces)
+      return Fail("gufo.max_faces", "gufo.max_faces must be 0 or 10000..5000000 for direct3d-v3", field, error);
     r.max_faces = static_cast<int>(*v);
   }
   r.preview = false;  // the contract returns one file; no preview PNG
@@ -278,10 +298,17 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
     if (static_cast<int>(r.more_views.size()) + 1 > runner_->max_views())
       return Fail("gufo.view_2", "this model takes at most " + std::to_string(runner_->max_views()) + " views", field, error);
   }
-  if (model_ == Model::kHi3d) {
+  if (model_ == Model::kDirect3dV3) {
+    if (const auto* v = Find<std::int64_t>(o, "max_tokens")) {
+      if (*v < 1 || *v > kDirect3dMaxTokens)
+        return Fail("gufo.max_tokens", "gufo.max_tokens must be 1..180000", field, error);
+      r.max_tokens = static_cast<int>(*v);
+    }
+  }
+  if (model_ == Model::kHi3d || model_ == Model::kDirect3dV3) {
     const auto* mesh = Find<std::string>(o, "mesh");
     if (mesh == nullptr)
-      return Fail("gufo.mesh", "hi3d requires gufo.mesh: the coarse mesh as base64 GLB or data URL", field, error);
+      return Fail("gufo.mesh", ModelId() + " requires gufo.mesh: the coarse mesh as base64 GLB or data URL", field, error);
     auto bytes = DecodeDataUrl(*mesh);
     if (!bytes || bytes->size() < 20 || !std::equal(bytes->begin(), bytes->begin() + 4, "glTF"))
       return Fail("gufo.mesh", "gufo.mesh must be a binary glTF (GLB), base64 or data URL", field, error);

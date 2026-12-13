@@ -9,6 +9,7 @@
 #include <gufo/ext/options.hpp>
 #include <gufo/ext/registry.hpp>
 
+#include "src/models/direct3d_v3/runner.hpp"
 #include "src/models/hi3d/runner.hpp"
 #include "src/models/hunyuan3d/runner.hpp"
 #include "src/models/trellis2/runner.hpp"
@@ -48,6 +49,14 @@ Runner CreateHi3d(const experimental::ObjectGenerationRunnerOptions& options, st
   return g::CreateObjectRunner(g::Model::kHi3d, gufo::hi3d::CreateObjektRunner(PathOf(options.model_root), error));
 }
 
+Runner CreateDirect3dV3(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
+  const std::string* encoder = gufo::ext::FindOption<std::string>(options.options, "--direct3d-image-encoder");
+  return g::CreateObjectRunner(
+      g::Model::kDirect3dV3,
+      gufo::direct3d_v3::CreateObjektRunner(PathOf(options.model_root), encoder ? PathOf(*encoder) : std::filesystem::path(),
+                                            error));
+}
+
 }  // namespace
 
 void gufo3d_triposg_provider_register(gufo::ext::Registry& registry) {
@@ -72,4 +81,10 @@ void gufo3d_hi3d_provider_register(gufo::ext::Registry& registry) {
   registry.AddProvider(constants::kProvider_hi3d);
   experimental::RegisterObjectGenerationProvider(
       {.id = "hi3d", .probe = &g::ProbeHi3d, .resolve = &g::ResolveHi3d, .create = &CreateHi3d});
+}
+
+void gufo3d_direct3d_provider_register(gufo::ext::Registry& registry) {
+  registry.AddProvider(constants::kProvider_direct3d);
+  experimental::RegisterObjectGenerationProvider(
+      {.id = "direct3d", .probe = &g::ProbeDirect3dV3, .resolve = &g::ResolveDirect3dV3, .create = &CreateDirect3dV3});
 }

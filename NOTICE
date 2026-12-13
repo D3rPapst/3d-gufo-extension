@@ -40,6 +40,16 @@ Models and their code
   Meta Platforms, Inc. and affiliates, Apache License 2.0, licenses/dinov2.txt;
   CLIP ViT-L/14 (openai/CLIP), Copyright (c) 2021 OpenAI, MIT,
   licenses/clip.txt.
+- Direct3D-V3 (DreamTechAI/Direct3D-V3, weights wushuang98/Direct3D-V3-1.1),
+  Copyright (c) 2026 Direct3D-V3 contributors, MIT. licenses/direct3d-v3.txt
+  src/models/direct3d_v3/mc_table.inc is the classic marching-cubes table
+  (data, the same rows as src/models/triposg/marching_cubes.cpp).
+  Built with DINOv3: the DINOv3 ViT-H+/16 image encoder
+  (facebook/dinov3-vith16plus-pretrain-lvd1689m) is subject to the DINOv3
+  License. licenses/dinov3.txt
+  tools/direct3d_v3/referenz/ (the PyTorch probe used for the parity checks)
+  imports the original code from a separate clone and replaces only its CUDA
+  extensions (flash-attn, voxelisation, hole filling) with plain PyTorch/Python.
 - Hunyuan3D-2.1 shape model (Tencent-Hunyuan/Hunyuan3D-2.1, hy3dshape),
   Tencent Hunyuan 3D 2.1 Community License Agreement. licenses/hunyuan3d-2.1.txt
   and Tencent's notice file licenses/hunyuan3d-2.1-notice.txt.

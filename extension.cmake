@@ -1,4 +1,4 @@
-# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2, Hunyuan3D-2.1 shape), mesh refinement (Hi3D)
+# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2, Hunyuan3D-2.1 shape), mesh refinement (Hi3D, Direct3D-V3)
 # and print preparation (watertight single body, STL / print GLB) as a gufo library extension.
 #
 # Library kind: gufo's extension API has no 3D capability yet ("extensions cannot invent kinds"),
@@ -147,6 +147,24 @@ gufo_extension_target(
 )
 gufo3d_public_root(gufo3d_hunyuan3d_cpu)
 
+# Direct3D-V3 CPU side: stage configs, voxelisation into 8^3 SDF patches, window partitions,
+# RoPE tables, sparse marching cubes, hole filling, image preprocessing and the cascade.
+gufo_extension_target(
+  NAME gufo3d_direct3d_v3_cpu
+  SOURCES
+    src/models/direct3d_v3/config.cpp
+    src/models/direct3d_v3/geometry.cpp
+    src/models/direct3d_v3/preprocess.cpp
+    src/models/direct3d_v3/pipeline.cpp
+    src/models/direct3d_v3/runner_common.cpp
+  LINK_LIBRARIES
+    gufo3d_trellis2_cpu
+    gufo_ext_runtime
+    gufo_ext_core
+)
+gufo3d_public_root(gufo3d_direct3d_v3_cpu)
+gufo3d_use_openmp(gufo3d_direct3d_v3_cpu)
+
 # Server runners without a GPU: each CreateObjektRunner reports the missing HIP build.
 gufo_extension_target(
   NAME gufo3d_runner_stubs
@@ -155,8 +173,10 @@ gufo_extension_target(
     src/models/trellis2/runner_stub.cpp
     src/models/hi3d/runner_stub.cpp
     src/models/hunyuan3d/runner_stub.cpp
+    src/models/direct3d_v3/runner_stub.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print
+    gufo3d_direct3d_v3_cpu
     gufo_ext_runtime
 )
 gufo3d_public_root(gufo3d_runner_stubs)
@@ -194,6 +214,7 @@ gufo3d_test(gufo3d_hi3d_cpu_test tests/models/hi3d/hi3d_cpu_test.cpp gufo3d_hi3d
 gufo3d_test(gufo3d_hi3d_dump_test tests/models/hi3d/hi3d_dump_test.cpp gufo3d_hi3d_cpu)
 gufo3d_test(gufo3d_hunyuan3d_cpu_test tests/models/hunyuan3d/hunyuan3d_cpu_test.cpp gufo3d_hunyuan3d_cpu)
 gufo3d_test(gufo3d_hunyuan3d_dump_test tests/models/hunyuan3d/hunyuan3d_dump_test.cpp gufo3d_hunyuan3d_cpu)
+gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu_test.cpp gufo3d_direct3d_v3_cpu)
 
 # ---------------------------------------------------------------------------------------------
 # HIP. External extensions may not include gufo's private tree, so the Qwen-Image BF16 runtime
@@ -278,6 +299,12 @@ gufo3d_hip_model(gufo3d_hi3d
               src/models/hi3d/decoder_hip.hip
   LINK_LIBRARIES gufo3d_hi3d_cpu gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
+gufo3d_hip_model(gufo3d_direct3d_v3
+  DEFINE GUFO_DIRECT3D_V3_HIP GUFO_HI3D_HIP
+  SOURCES src/models/direct3d_v3/runner.cpp
+  HIP_SOURCES src/models/direct3d_v3/ops.hip src/models/direct3d_v3/dino.hip src/models/direct3d_v3/dit.hip
+  LINK_LIBRARIES gufo3d_direct3d_v3_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  HIP_OPTIONS -O3)
 gufo3d_hip_model(gufo3d_hunyuan3d
   DEFINE GUFO_HUNYUAN3D_HIP GUFO_TRIPOSG_HIP
   SOURCES src/models/hunyuan3d/pipeline.cpp src/models/hunyuan3d/runner.cpp
@@ -302,7 +329,7 @@ gufo3d_public_root(gufo3d_provider)
 gufo_extension_target(
   NAME gufo3d_provider_hip
   SOURCES src/provider/provider_hip.cpp
-  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hi3d
+  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hi3d gufo3d_direct3d_v3
                  gufo_ext_runtime gufo_ext_hip hip::host
 )
 if(TARGET gufo3d_provider_hip)
@@ -316,7 +343,8 @@ gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_prov
 # GPU checks (weights, minutes of GPU): built on request, run in a GPU pause
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"
-             "gufo3d_hunyuan3d_gpu_test;tests/models/hunyuan3d/hunyuan3d_gpu_test.cpp;gufo3d_hunyuan3d")
+             "gufo3d_hunyuan3d_gpu_test;tests/models/hunyuan3d/hunyuan3d_gpu_test.cpp;gufo3d_hunyuan3d"
+             "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3")
   list(GET pair 0 name)
   list(GET pair 1 source)
   list(GET pair 2 library)
