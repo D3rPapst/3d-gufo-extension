@@ -121,8 +121,12 @@ look the same apart from the different noise (CUDA against CPU generator).
 
 Not measured: other subjects, a real normal-map reference image, the 1536 stage of the original
 code (the PyTorch probe does not fit the 15.6 GB host RAM of this machine at 1536 together with
-the production pause guard), the provider route through `gufo serve object-generation` on the
-GPU (built, CPU checks pass).
+the production pause guard).
+
+Provider route (`gufo serve object-generation`, gfx1151, 2026-12-14): a request without `gufo.mesh`
+and one with `gufo.resolution` 768 are refused with 400 before the job starts; a 1024 job with the
+same image, coarse mesh and seed took 223 s and gave the same shape as the GPU test program
+(F-score@0.005 1.0, Chamfer 0.107 % of the diagonal, 2 304 518 against 2 300 828 faces).
 
 ## Licence
 

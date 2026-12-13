@@ -9,16 +9,18 @@ height in millimetres. No Python and no PyTorch at run time.
 > [gufo-studio-windows](https://github.com/D3rPapst/gufo-studio-windows) fork, where it runs
 > behind `gufo serve objekt`.
 
-**Status: development, version 0.2.0 (December 2026).** The four models are providers of Gufo's
+**Status: development, version 0.3.0 (December 2026).** The five models are providers of Gufo's
 experimental `object_generation` capability (`gufo serve object-generation`,
 `POST /v1/3d/generations`), added upstream in gufo-org/gufo#1832. The CPU part (probes, request
 checks, print step, result encoding) builds and its tests pass against upstream Gufo `main`. GPU
 run through the new route (gfx1151, Windows, 2026-12-11): TripoSG, TRELLIS.2 (model and print GLB)
 and Hunyuan3D-2.1 bit-identical to 0.1.0, Hi3D the same form (F-score@0.005 0.9998); TripoSG 93 s,
 TRELLIS.2 at 512 33 s, Hunyuan3D-2.1 169 s, Hi3D at 1024 214 s.
-Direct3D-V3 (added after 0.2.0, branch `feat/direct3d-v3`): parity with the original code checked
-on the GPU, 222 s up to 1024 and 590 s up to 1536 on gfx1151 (see docs/models/direct3d-v3.md);
-not yet run through the provider route on the GPU.
+0.3.0 adds the Direct3D-V3-1.1 mesh refiner (provider `direct3d`, model `direct3d-v3`): parity with
+the original code checked on the GPU, 222 s up to 1024 and 590 s up to 1536 on gfx1151 (see
+docs/models/direct3d-v3.md). Through the provider route (2026-12-14): request checks answer 400 for a
+missing `gufo.mesh` and an unsupported resolution; a 1024 job took 223 s and gave the same shape as
+the GPU test program (F-score@0.005 1.0, Chamfer 0.11 % of the diagonal, 2 304 518 / 2 300 828 faces).
 
 | Item | Value |
 | --- | --- |
@@ -181,7 +183,7 @@ Without zlib (upstream Gufo) the PNG textures are compressed by a small built-in
   other GPUs, `gufo extension install` as a module.
 - Version 0.1.0 was a `"kind": "library"` extension for hosts with their own 3D service
   (gufo-studio-windows `gufo serve objekt`, see [host/README.md](host/README.md)); Gufo builds
-  before the experimental media capabilities cannot configure 0.2.0.
+  before the experimental media capabilities cannot configure 0.2.0 or later.
 
 ## Licence
 
