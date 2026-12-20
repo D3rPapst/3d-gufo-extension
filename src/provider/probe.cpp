@@ -172,4 +172,16 @@ bool ResolveDirect3dV3(std::string_view model_root, std::string* error) {
   return true;
 }
 
+bool ProbeUnirig(std::string_view model_root) {
+  const fs::path dir = PathOf(model_root);
+  return IsDirectory(dir) && IsFile(dir / "unirig_skin.safetensors") &&
+         !MetadataOf(dir / "unirig_skeleton.safetensors", "gufo.unirig.format").empty();
+}
+
+bool ResolveUnirig(std::string_view model_root, std::string* error) {
+  if (ProbeUnirig(model_root)) return true;
+  return SetError(error, "UniRig: " + PathOf(model_root).string() +
+                             " needs unirig_skeleton.safetensors and unirig_skin.safetensors from tools/unirig/convert.py");
+}
+
 }  // namespace gufo::models::gufo3d

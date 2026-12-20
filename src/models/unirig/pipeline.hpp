@@ -1,0 +1,42 @@
+// UniRig pipeline: GLB in -> skeleton (Michelangelo + OPT decoder) -> voxel skin prior -> skin network
+// -> reskin onto the mesh -> top-4 weights -> the input GLB with armature and skin.
+// Written with AI assistance (Claude Code), 2026-12-20.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "src/models/unirig/net.hpp"
+#include "src/models/unirig/skeleton.hpp"
+
+namespace gufo::unirig {
+
+struct RigOptions {
+    std::uint64_t seed = 42;
+    std::string cls = "articulationxl";   // skeleton class token: articulationxl | vroid
+    bool greedy = false;
+    int beams = 15;
+    int max_new_tokens = 2048;
+    const std::atomic<bool>* cancel = nullptr;
+    // permille of the whole job
+    std::function<void(const std::string& phase, int done, int total)> progress;
+};
+
+struct RigResult {
+    std::vector<std::uint8_t> glb;
+    Skeleton skeleton;               // normalised frame
+    std::vector<int> tokens;
+    std::size_t vertices = 0, faces = 0, welded_vertices = 0, voxels = 0;
+    double seconds_prepare = 0, seconds_encode = 0, seconds_tokens = 0, seconds_voxel = 0, seconds_skin = 0,
+           seconds_reskin = 0, seconds_export = 0;
+    std::vector<std::string> warnings;
+};
+
+bool rig_glb(SkeletonNet& skel, SkinNet& skin, std::span<const std::uint8_t> glb, const RigOptions& o, RigResult* out,
+             std::string* error);
+
+}  // namespace gufo::unirig

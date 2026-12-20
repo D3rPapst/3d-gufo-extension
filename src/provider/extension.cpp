@@ -18,4 +18,5 @@ void gufo3d_register(gufo::ext::Registry& registry) {
   RegisterObjectGenerationProvider({.id = "hi3d", .probe = &g::ProbeHi3d, .resolve = &g::ResolveHi3d, .create = nullptr});
   RegisterObjectGenerationProvider(
       {.id = "direct3d", .probe = &g::ProbeDirect3dV3, .resolve = &g::ResolveDirect3dV3, .create = nullptr});
+  RegisterObjectGenerationProvider({.id = "unirig", .probe = &g::ProbeUnirig, .resolve = &g::ResolveUnirig, .create = nullptr});
 }

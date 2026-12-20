@@ -14,6 +14,7 @@
 #include "src/models/hunyuan3d/runner.hpp"
 #include "src/models/trellis2/runner.hpp"
 #include "src/models/triposg/runner.hpp"
+#include "src/models/unirig/runner.hpp"
 #include "src/provider/object_runner.hpp"
 #include "src/provider/probe.hpp"
 
@@ -57,6 +58,10 @@ Runner CreateDirect3dV3(const experimental::ObjectGenerationRunnerOptions& optio
                                             error));
 }
 
+Runner CreateUnirig(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
+  return g::CreateObjectRunner(g::Model::kUnirig, gufo::unirig::CreateObjektRunner(PathOf(options.model_root), error));
+}
+
 }  // namespace
 
 void gufo3d_triposg_provider_register(gufo::ext::Registry& registry) {
@@ -87,4 +92,10 @@ void gufo3d_direct3d_provider_register(gufo::ext::Registry& registry) {
   registry.AddProvider(constants::kProvider_direct3d);
   experimental::RegisterObjectGenerationProvider(
       {.id = "direct3d", .probe = &g::ProbeDirect3dV3, .resolve = &g::ResolveDirect3dV3, .create = &CreateDirect3dV3});
+}
+
+void gufo3d_unirig_provider_register(gufo::ext::Registry& registry) {
+  registry.AddProvider(constants::kProvider_unirig);
+  experimental::RegisterObjectGenerationProvider(
+      {.id = "unirig", .probe = &g::ProbeUnirig, .resolve = &g::ResolveUnirig, .create = &CreateUnirig});
 }

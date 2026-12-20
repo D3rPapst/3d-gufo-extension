@@ -69,6 +69,18 @@
       ],
       "target": "gufo3d_provider_hip",
       "entry": "gufo3d_direct3d_provider_register"
+    },
+    {
+      "id": "unirig",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.unirig"
+      ],
+      "model_ids": [
+        "unirig"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_unirig_provider_register"
     }
   ],
   "options": [
@@ -358,6 +370,27 @@
         "testing"
       ],
       "role": "test"
+    },
+    "gufo3d_unirig_cpu": {
+      "requires": []
+    },
+    "gufo3d_unirig_cpu_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_unirig": {
+      "requires": [
+        "hip"
+      ]
+    },
+    "gufo3d_unirig_gpu_test": {
+      "requires": [
+        "hip",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "licenses": [
@@ -377,6 +410,7 @@
     "licenses/trellis.txt",
     "licenses/trellis2.txt",
     "licenses/triposg.txt",
+    "licenses/unirig.txt",
     "licenses/xatlas.txt",
     "third_party/xatlas/LICENSE"
   ],

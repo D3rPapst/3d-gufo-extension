@@ -27,6 +27,10 @@ namespace gufo::models::gufo3d {
 [[nodiscard]] bool ResolveHi3d(std::string_view model_root, std::string* error);
 [[nodiscard]] bool ProbeDirect3dV3(std::string_view model_root);
 [[nodiscard]] bool ResolveDirect3dV3(std::string_view model_root, std::string* error);
+/// UniRig: a directory with unirig_skeleton.safetensors (metadata gufo.unirig.format) and unirig_skin.safetensors
+/// (tools/unirig/convert.py).
+[[nodiscard]] bool ProbeUnirig(std::string_view model_root);
+[[nodiscard]] bool ResolveUnirig(std::string_view model_root, std::string* error);
 
 /// The `__metadata__` value of `key` in a safetensors header, or "" (missing file, no such key,
 /// header over 64 MiB). Reads the header only.

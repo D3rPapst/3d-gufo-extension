@@ -131,6 +131,7 @@ std::string_view ProviderId(Model model) {
     case Model::kHunyuan3d: return "hunyuan3d";
     case Model::kHi3d: return "hi3d";
     case Model::kDirect3dV3: return "direct3d";
+    case Model::kUnirig: return "unirig";
   }
   return {};
 }
@@ -143,6 +144,20 @@ std::string_view PublicModelId(Model model) {
 
 experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
   experimental::ObjectGenerationCapabilities c;
+  if (model == Model::kUnirig) {
+    // Rigging: a mesh in (gufo.mesh, or `mesh` on POST /v1/3d/rig), the same GLB with skeleton and skin out.
+    c.prompt = MediaSupport::kUnsupported;
+    c.image = MediaSupport::kUnsupported;
+    c.seed = true;
+    c.steps = false;
+    c.guidance = false;
+    c.formats = {"glb"};
+    c.request_options.push_back(Option("mesh", OptionType::kString,
+                                       "Required: the mesh to rig, base64 GLB or a data URL (geometry, UVs and textures are kept)"));
+    c.request_options.push_back(Option("skeleton_class", OptionType::kString,
+                                       "Skeleton style token: articulationxl (default, any object) or vroid (humanoid with fingers, VRoid bone names)"));
+    return c;
+  }
   c.prompt = MediaSupport::kUnsupported;
   c.image = MediaSupport::kRequired;
   c.seed = true;
@@ -240,6 +255,26 @@ std::string ObjectRunner::ModelId() const { return std::string(PublicModelId(mod
 bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& request, triposg::ObjektRequest* out,
                               std::string* field, std::string* error) const {
   triposg::ObjektRequest& r = *out;
+  if (model_ == Model::kUnirig) {
+    const auto* mesh = Find<std::string>(request.options, "mesh");
+    if (mesh == nullptr) return Fail("gufo.mesh", "unirig requires a mesh: base64 GLB or data URL", field, error);
+    auto bytes = DecodeDataUrl(*mesh);
+    if (!bytes || bytes->size() < 20 || !std::equal(bytes->begin(), bytes->begin() + 4, "glTF"))
+      return Fail("gufo.mesh", "the mesh must be a binary glTF (GLB), base64 or data URL", field, error);
+    r.mesh_glb = std::move(*bytes);
+    r.seed = request.seed.value_or(42);
+    r.rig_class = "articulationxl";
+    if (const auto* v = Find<std::string>(request.options, "skeleton_class")) {
+      if (*v != "articulationxl" && *v != "vroid")
+        return Fail("gufo.skeleton_class", "gufo.skeleton_class must be \"articulationxl\" or \"vroid\"", field, error);
+      r.rig_class = *v;
+    }
+    r.preview = false;
+    r.print_ready = false;
+    r.steps = 1;
+    r.resolution = 0;
+    return true;
+  }
   if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
     return Fail("image", "this model requires 'image'", field, error);
   r.rgba = request.image->rgba;
@@ -441,6 +476,7 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   t += ",\"seconds_total\":" + JsonNumber(seconds);
   if (const std::string a = runner_->attribution(); !a.empty()) t += ",\"attribution\":" + JsonString(a);
   if (!print_json.empty()) t += ",\"print\":" + print_json;
+  if (!out.extra_json.empty()) t += ",\"rig\":" + out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);
   return true;

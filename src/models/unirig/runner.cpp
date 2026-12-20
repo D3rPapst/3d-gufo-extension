@@ -1,0 +1,99 @@
+// UniRig: ObjektRunner on the HIP path (see runner.hpp, pipeline.hpp). Both networks (~2.9 GB F32)
+// stay loaded while the runner lives; one job at a time.
+// Written with AI assistance (Claude Code), 2026-12-20.
+#include "src/models/unirig/runner.hpp"
+
+#include <cstdio>
+#include <mutex>
+
+#include "src/models/hi3d/hip_ops.hpp"
+#include "src/models/unirig/pipeline.hpp"
+
+namespace gufo::unirig {
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string json_string(const std::string& s) {
+    std::string o = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        o += c;
+    }
+    return o + "\"";
+}
+
+class UnirigRunner final : public triposg::ObjektRunner {
+public:
+    UnirigRunner(std::unique_ptr<SkeletonNet> a, std::unique_ptr<SkinNet> b) : skel_(std::move(a)), skin_(std::move(b)) {}
+
+    bool Run(const triposg::ObjektRequest& r, const triposg::ObjektProgress& progress, const std::atomic<bool>* cancel,
+             triposg::ObjektResult* out, std::string* error) override {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (r.mesh_glb.empty()) {
+            if (error) *error = "UniRig needs a mesh (gufo.mesh / mesh, a GLB)";
+            return false;
+        }
+        RigOptions o;
+        o.seed = r.seed;
+        if (!r.rig_class.empty()) o.cls = r.rig_class;
+        o.cancel = cancel;
+        o.progress = [&progress](const std::string& phase, int done, int total) {
+            if (progress) progress(phase, done, total);
+        };
+        RigResult g;
+        const bool ok = rig_glb(*skel_, *skin_, r.mesh_glb, o, &g, error);
+        hi3d::gpu::trim_cache();
+        if (!ok) return false;
+        out->glb = std::move(g.glb);
+        out->vertices = g.vertices;
+        out->faces = g.faces;
+        out->tokens = g.tokens.size();
+        out->seconds_encode = g.seconds_prepare + g.seconds_encode;
+        out->seconds_denoise = g.seconds_tokens;
+        out->seconds_decode = g.seconds_voxel + g.seconds_skin;
+        out->seconds_mesh = g.seconds_reskin + g.seconds_export;
+        std::string names;
+        for (std::size_t i = 0; i < g.skeleton.names.size(); ++i) names += (i ? "," : "") + json_string(g.skeleton.names[i]);
+        char buf[512];
+        std::snprintf(buf, sizeof buf,
+                      "{\"bones\":%zu,\"class\":%s,\"welded_vertices\":%zu,\"voxels\":%zu,\"seconds\":{\"prepare\":%.2f,"
+                      "\"encode\":%.2f,\"tokens\":%.2f,\"voxel_skin\":%.2f,\"skin\":%.2f,\"reskin\":%.2f,\"export\":%.2f}",
+                      g.skeleton.joints.size(), json_string(g.skeleton.cls).c_str(), g.welded_vertices, g.voxels,
+                      g.seconds_prepare, g.seconds_encode, g.seconds_tokens, g.seconds_voxel, g.seconds_skin,
+                      g.seconds_reskin, g.seconds_export);
+        out->extra_json = std::string(buf) + ",\"names\":[" + names + "]}";
+        return true;
+    }
+    std::size_t weight_bytes() const override { return skel_->device_bytes() + skin_->device_bytes(); }
+    int default_steps() const override { return 1; }
+    float default_guidance() const override { return 0.f; }
+    std::string capability_note() const override { return "rig"; }
+    std::string attribution() const override { return "UniRig (VAST-AI-Research)."; }
+    std::vector<int> resolutions() const override { return {0}; }
+    int default_resolution() const override { return 0; }
+    bool needs_mesh() const override { return true; }
+    bool whole_job_progress() const override { return true; }
+
+private:
+    std::unique_ptr<SkeletonNet> skel_;
+    std::unique_ptr<SkinNet> skin_;
+    std::mutex mutex_;
+};
+
+}  // namespace
+
+std::unique_ptr<triposg::ObjektRunner> CreateObjektRunner(const fs::path& dir, std::string* error) {
+    if (!has_weights(dir)) {
+        if (error) *error = "not a converted UniRig directory (unirig_skeleton / unirig_skin.safetensors): " + dir.string();
+        return nullptr;
+    }
+    auto a = CreateSkeletonNet(dir / "unirig_skeleton.safetensors", error);
+    if (!a) return nullptr;
+    auto b = CreateSkinNet(dir / "unirig_skin.safetensors", error);
+    if (!b) return nullptr;
+    return std::make_unique<UnirigRunner>(std::move(a), std::move(b));
+}
+
+}  // namespace gufo::unirig

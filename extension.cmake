@@ -165,6 +165,25 @@ gufo_extension_target(
 gufo3d_public_root(gufo3d_direct3d_v3_cpu)
 gufo3d_use_openmp(gufo3d_direct3d_v3_cpu)
 
+# UniRig (automatic rigging) CPU side: GLB in/out with armature and skin, mesh preparation, samplers,
+# FPS, voxel skin prior (voxelisation + Dijkstra), PTv3 grid / serialisation / neighbour tables, the
+# skeleton tokenizer with HF-style beam sampling, reskin and the pipeline over the network interfaces.
+gufo_extension_target(
+  NAME gufo3d_unirig_cpu
+  SOURCES
+    src/models/unirig/prep.cpp
+    src/models/unirig/skeleton.cpp
+    src/models/unirig/glb_rig.cpp
+    src/models/unirig/pipeline.cpp
+    src/models/unirig/runner_common.cpp
+  LINK_LIBRARIES
+    gufo3d_triposg_cpu
+    gufo_ext_runtime
+    gufo_ext_core
+)
+gufo3d_public_root(gufo3d_unirig_cpu)
+gufo3d_use_openmp(gufo3d_unirig_cpu)
+
 # Server runners without a GPU: each CreateObjektRunner reports the missing HIP build.
 gufo_extension_target(
   NAME gufo3d_runner_stubs
@@ -174,9 +193,11 @@ gufo_extension_target(
     src/models/hi3d/runner_stub.cpp
     src/models/hunyuan3d/runner_stub.cpp
     src/models/direct3d_v3/runner_stub.cpp
+    src/models/unirig/runner_stub.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print
     gufo3d_direct3d_v3_cpu
+    gufo3d_unirig_cpu
     gufo_ext_runtime
 )
 gufo3d_public_root(gufo3d_runner_stubs)
@@ -215,6 +236,7 @@ gufo3d_test(gufo3d_hi3d_dump_test tests/models/hi3d/hi3d_dump_test.cpp gufo3d_hi
 gufo3d_test(gufo3d_hunyuan3d_cpu_test tests/models/hunyuan3d/hunyuan3d_cpu_test.cpp gufo3d_hunyuan3d_cpu)
 gufo3d_test(gufo3d_hunyuan3d_dump_test tests/models/hunyuan3d/hunyuan3d_dump_test.cpp gufo3d_hunyuan3d_cpu)
 gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu_test.cpp gufo3d_direct3d_v3_cpu)
+gufo3d_test(gufo3d_unirig_cpu_test tests/models/unirig/unirig_cpu_test.cpp gufo3d_unirig_cpu)
 
 # ---------------------------------------------------------------------------------------------
 # HIP. External extensions may not include gufo's private tree, so the Qwen-Image BF16 runtime
@@ -305,6 +327,12 @@ gufo3d_hip_model(gufo3d_direct3d_v3
   HIP_SOURCES src/models/direct3d_v3/ops.hip src/models/direct3d_v3/dino.hip src/models/direct3d_v3/dit.hip
   LINK_LIBRARIES gufo3d_direct3d_v3_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
+gufo3d_hip_model(gufo3d_unirig
+  DEFINE GUFO_UNIRIG_HIP GUFO_HI3D_HIP
+  SOURCES src/models/unirig/runner.cpp
+  HIP_SOURCES src/models/unirig/net.hip
+  LINK_LIBRARIES gufo3d_unirig_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  HIP_OPTIONS -O3)
 gufo3d_hip_model(gufo3d_hunyuan3d
   DEFINE GUFO_HUNYUAN3D_HIP GUFO_TRIPOSG_HIP
   SOURCES src/models/hunyuan3d/pipeline.cpp src/models/hunyuan3d/runner.cpp
@@ -330,7 +358,7 @@ gufo_extension_target(
   NAME gufo3d_provider_hip
   SOURCES src/provider/provider_hip.cpp
   LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hi3d gufo3d_direct3d_v3
-                 gufo_ext_runtime gufo_ext_hip hip::host
+                 gufo3d_unirig gufo_ext_runtime gufo_ext_hip hip::host
 )
 if(TARGET gufo3d_provider_hip)
   target_compile_definitions(gufo3d_provider_hip PRIVATE ENGINE_ENABLE_HIP=1)
@@ -344,7 +372,8 @@ gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_prov
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"
              "gufo3d_hunyuan3d_gpu_test;tests/models/hunyuan3d/hunyuan3d_gpu_test.cpp;gufo3d_hunyuan3d"
-             "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3")
+             "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3"
+             "gufo3d_unirig_gpu_test;tests/models/unirig/unirig_gpu_test.cpp;gufo3d_unirig")
   list(GET pair 0 name)
   list(GET pair 1 source)
   list(GET pair 2 library)

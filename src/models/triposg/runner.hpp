@@ -46,6 +46,8 @@ struct ObjektRequest {
     std::vector<std::uint8_t> mesh_glb;
     // Direct3D-V3: most sparse tokens per stage (0 = the model's default, 180 000).
     int max_tokens = 0;
+    // UniRig (rigging): skeleton class token, "articulationxl" (default) or "vroid".
+    std::string rig_class;
 };
 
 struct ObjektResult {
@@ -57,6 +59,8 @@ struct ObjektResult {
     double seconds_encode = 0, seconds_denoise = 0, seconds_decode = 0, seconds_mesh = 0;
     int resolution = 0;       // grid actually used (TRELLIS.2 1536 may step down under the token cap; 0 = as requested)
     std::size_t tokens = 0;   // TRELLIS.2: tokens of the last shape flow
+    // Model specific telemetry: a JSON object (UniRig: bones, names, timings), "" = none.
+    std::string extra_json;
     // With request.print_ready: the exported mesh (glTF frame, Y up) with vertex colours when the
     // model has them; the service consumes and clears it.
     gufo::mesh::PrintMesh print_source;
