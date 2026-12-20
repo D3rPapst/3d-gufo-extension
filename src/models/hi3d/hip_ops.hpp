@@ -164,6 +164,8 @@ private:
 
 // y[m, out] = x[m, in] * W + b  (accumulate: y += ...).
 void linear(Context& c, const float* x, int m, const Linear& l, float* y, bool accumulate = false);
+// Same with an F16 input already in device memory (im2col blocks of dense convolutions); l.half only.
+void linear_half(Context& c, const std::uint16_t* xh, int m, const Linear& l, float* y, bool accumulate = false);
 // Sparse 3^3 conv: l.in = 27 * ci.
 void sparse_conv3(Context& c, const float* x, int n, int ci, const std::int32_t* neighbours, const Linear& l, float* y);
 
@@ -215,6 +217,7 @@ struct AttentionArgs {
     const std::int32_t* k_count = nullptr;
     bool half = false;   // dense GEMM path: F16 operands (F32 accumulation), like flash-attn
     bool fused = true;   // with half and d = 96: fused WMMA kernel (HI3D_ATTN=gemm turns it off)
+    bool fused64 = false;   // opt-in: the same fused kernel for d = 64 (Hunyuan3D Paint)
 };
 // Tiled one-block-per-(query, head) kernel; handles the index arrays.
 void attention(const AttentionArgs& a);

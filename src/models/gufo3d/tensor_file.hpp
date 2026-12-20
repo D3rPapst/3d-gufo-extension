@@ -32,10 +32,19 @@ public:
   /// Exactly `count` values (0 = any count) as FP32.
   bool ReadF32(const std::string& name, std::size_t count,
                std::vector<float>* out, std::string* error) const;
+  /// The raw IEEE half bits of an F16 tensor (false for other dtypes).
+  bool ReadF16Bits(const std::string& name, std::vector<std::uint16_t>* out,
+                   std::string* error) const;
   /// Exactly `count` values as BF16 bits (round to nearest even).
   bool ReadBf16(const std::string& name, std::size_t count,
                 std::vector<std::uint16_t>* out, std::string* error) const;
   [[nodiscard]] std::string Metadata(const std::string& key) const;
+  /// All tensor names (sorted).
+  [[nodiscard]] std::vector<std::string> Names() const {
+    std::vector<std::string> out;
+    for (const auto& [name, entry] : entries_) out.push_back(name);
+    return out;
+  }
   void set_prefix(std::string prefix) { prefix_ = std::move(prefix); }
 
 private:

@@ -12,6 +12,7 @@
 #include "src/models/direct3d_v3/runner.hpp"
 #include "src/models/hi3d/runner.hpp"
 #include "src/models/hunyuan3d/runner.hpp"
+#include "src/models/hy3dpaint/runner.hpp"
 #include "src/models/trellis2/runner.hpp"
 #include "src/models/triposg/runner.hpp"
 #include "src/models/unirig/runner.hpp"
@@ -62,6 +63,10 @@ Runner CreateUnirig(const experimental::ObjectGenerationRunnerOptions& options, 
   return g::CreateObjectRunner(g::Model::kUnirig, gufo::unirig::CreateObjektRunner(PathOf(options.model_root), error));
 }
 
+Runner CreateHy3dPaint(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
+  return g::CreateObjectRunner(g::Model::kHy3dPaint, gufo::hy3dpaint::CreateObjektRunner(PathOf(options.model_root), error));
+}
+
 }  // namespace
 
 void gufo3d_triposg_provider_register(gufo::ext::Registry& registry) {
@@ -98,4 +103,10 @@ void gufo3d_unirig_provider_register(gufo::ext::Registry& registry) {
   registry.AddProvider(constants::kProvider_unirig);
   experimental::RegisterObjectGenerationProvider(
       {.id = "unirig", .probe = &g::ProbeUnirig, .resolve = &g::ResolveUnirig, .create = &CreateUnirig});
+}
+
+void gufo3d_hy3dpaint_provider_register(gufo::ext::Registry& registry) {
+  registry.AddProvider(constants::kProvider_hy3dpaint);
+  experimental::RegisterObjectGenerationProvider(
+      {.id = "hy3dpaint", .probe = &g::ProbeHy3dPaint, .resolve = &g::ResolveHy3dPaint, .create = &CreateHy3dPaint});
 }

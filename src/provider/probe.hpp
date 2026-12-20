@@ -32,6 +32,11 @@ namespace gufo::models::gufo3d {
 [[nodiscard]] bool ProbeUnirig(std::string_view model_root);
 [[nodiscard]] bool ResolveUnirig(std::string_view model_root, std::string* error);
 
+/// Hunyuan3D-2.1 Paint: a directory with hy3dpaint_unet.safetensors (metadata format gufo.hy3dpaint),
+/// hy3dpaint_vae / hy3dpaint_dino (+ hy3dpaint_esrgan) .safetensors (tools/hy3dpaint/convert.py).
+[[nodiscard]] bool ProbeHy3dPaint(std::string_view model_root);
+[[nodiscard]] bool ResolveHy3dPaint(std::string_view model_root, std::string* error);
+
 /// The `__metadata__` value of `key` in a safetensors header, or "" (missing file, no such key,
 /// header over 64 MiB). Reads the header only.
 [[nodiscard]] std::string SafetensorsMetadata(const std::string& path, std::string_view key);

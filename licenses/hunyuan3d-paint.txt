@@ -1,0 +1,11 @@
+Hunyuan3D-2.1 Paint (src/models/hy3dpaint, tools/hy3dpaint): a port of hy3dpaint from
+https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1 (model, pipeline, MeshRender, custom_rasterizer,
+mesh_inpaint_processor) and the weights tencent/Hunyuan3D-2.1 hunyuan3d-paintpbr-v2-1. Licensed under the
+TENCENT HUNYUAN 3D 2.1 COMMUNITY LICENSE AGREEMENT, see hunyuan3d-2.1.txt and hunyuan3d-2.1-notice.txt.
+
+Components the pipeline uses:
+  * facebook/dinov2-giant (reference image encoder): Apache License 2.0, see dinov2.txt.
+  * Real-ESRGAN RealESRGAN_x4plus (xinntao/Real-ESRGAN, BasicSR RRDBNet): BSD 3-Clause License,
+    Copyright (c) 2021, Xintao Wang.
+  * xatlas (UV unwrap): MIT, see xatlas.txt.
+  * OpenCV Canny / inpaint (ported): Apache License 2.0, see opencv.txt.

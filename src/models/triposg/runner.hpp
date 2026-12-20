@@ -50,6 +50,14 @@ struct ObjektRequest {
     std::string rig_class;
     // UniRig: skull region follows the head joint 100 % (default on).
     bool rig_rigid_head = true;
+    // Hunyuan3D Paint (texture an existing mesh): views of the multiview diffusion (6..9), view size
+    // (512 / 768), RealESRGAN on the views, metallic / roughness, all references into the reference
+    // attention (the original uses only the first).
+    int paint_views = 6;
+    int paint_view_size = 512;
+    bool paint_super_resolution = true;
+    bool paint_pbr = true;
+    bool paint_all_references = true;
 };
 
 struct ObjektResult {

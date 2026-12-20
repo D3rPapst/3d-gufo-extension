@@ -191,6 +191,21 @@ bool TensorFile::ReadF32(const std::string& name, std::size_t count,
   return true;
 }
 
+bool TensorFile::ReadF16Bits(const std::string& name, std::vector<std::uint16_t>* out,
+                             std::string* error) const {
+  const Entry* e = Find(name);
+  if (e == nullptr || e->dtype != "F16") {
+    SetError(error, "missing or not F16: tensor " + name + " in " + path_.string());
+    return false;
+  }
+  out->resize(e->count);
+  if (!ReadAll(file_, out->data(), e->count * 2, e->offset)) {
+    SetError(error, "short read of tensor " + name);
+    return false;
+  }
+  return true;
+}
+
 bool TensorFile::ReadBf16(const std::string& name, std::size_t count,
                           std::vector<std::uint16_t>* out,
                           std::string* error) const {

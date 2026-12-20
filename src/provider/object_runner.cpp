@@ -132,6 +132,7 @@ std::string_view ProviderId(Model model) {
     case Model::kHi3d: return "hi3d";
     case Model::kDirect3dV3: return "direct3d";
     case Model::kUnirig: return "unirig";
+    case Model::kHy3dPaint: return "hy3dpaint";
   }
   return {};
 }
@@ -139,6 +140,7 @@ std::string_view ProviderId(Model model) {
 std::string_view PublicModelId(Model model) {
   if (model == Model::kHunyuan3d) return "hunyuan3d-2.1";
   if (model == Model::kDirect3dV3) return "direct3d-v3";
+  if (model == Model::kHy3dPaint) return "hunyuan3d-2.1-paint";
   return ProviderId(model);
 }
 
@@ -158,6 +160,30 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
                                        "Skeleton style token: articulationxl (default, any object) or vroid (humanoid with fingers, VRoid bone names)"));
     c.request_options.push_back(Option("rigid_head", OptionType::kBoolean,
                                        "Default true: the whole head (hair, glasses) follows the head bone 100 %; false = raw network weights"));
+    return c;
+  }
+  if (model == Model::kHy3dPaint) {
+    // Texturing: a mesh in (gufo.mesh, or `mesh` on POST /v1/3d/paint) and 1..4 reference images
+    // (image, gufo.view_2..4); the same geometry with UVs and baked PBR textures out.
+    c.prompt = MediaSupport::kUnsupported;
+    c.image = MediaSupport::kRequired;
+    c.seed = true;
+    c.steps = true;
+    c.guidance = true;
+    c.formats = {"glb"};
+    auto& o = c.request_options;
+    o.push_back(Option("mesh", OptionType::kString,
+                       "Required: the mesh to paint, base64 GLB or a data URL (positions and triangles are kept; UV seams "
+                       "duplicate vertices)"));
+    for (const char* name : kViewOptions)
+      o.push_back(Option(name, OptionType::kString, "A further reference image (base64 PNG/JPEG/WebP or a data URL)"));
+    o.push_back(Option("views", OptionType::kInteger, "Views of the multiview diffusion: 6 (default) .. 9"));
+    o.push_back(Option("resolution", OptionType::kInteger, "View size of the multiview diffusion: 512 (default) or 768"));
+    o.push_back(Option("super_resolution", OptionType::kBoolean, "Default true: RealESRGAN x4 on the views before baking"));
+    o.push_back(Option("pbr", OptionType::kBoolean, "Default true: also bake metallic / roughness"));
+    o.push_back(Option("all_references", OptionType::kBoolean,
+                       "Default true: every reference image goes into the reference attention; false = only the first "
+                       "(like the original pipeline)"));
     return c;
   }
   c.prompt = MediaSupport::kUnsupported;
@@ -276,6 +302,47 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
     r.print_ready = false;
     r.steps = 1;
     r.resolution = 0;
+    return true;
+  }
+  if (model_ == Model::kHy3dPaint) {
+    const auto* mesh = Find<std::string>(request.options, "mesh");
+    if (mesh == nullptr) return Fail("gufo.mesh", "hunyuan3d-2.1-paint requires a mesh: base64 GLB or data URL", field, error);
+    auto bytes = DecodeDataUrl(*mesh);
+    if (!bytes || bytes->size() < 20 || !std::equal(bytes->begin(), bytes->begin() + 4, "glTF"))
+      return Fail("gufo.mesh", "the mesh must be a binary glTF (GLB), base64 or data URL", field, error);
+    if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
+      return Fail("image", "hunyuan3d-2.1-paint requires at least one reference image", field, error);
+    r.mesh_glb = std::move(*bytes);
+    r.rgba = request.image->rgba;
+    r.width = request.image->width;
+    r.height = request.image->height;
+    for (const char* name : kViewOptions) {
+      if (const auto* v = Find<std::string>(request.options, name)) {
+        triposg::ObjektView view;
+        if (!DecodeView(name, *v, &view, field, error)) return false;
+        r.more_views.push_back(std::move(view));
+      }
+    }
+    r.seed = request.seed.value_or(0);
+    r.steps = request.steps.value_or(runner_->default_steps());
+    if (r.steps < 1 || r.steps > 100) return Fail("steps", "steps must be 1..100", field, error);
+    r.guidance = request.guidance.value_or(runner_->default_guidance());
+    if (!(r.guidance >= 0.0f && r.guidance <= static_cast<float>(kMaxGuidance)))
+      return Fail("guidance", "guidance must be 0..30", field, error);
+    if (const auto* v = Find<std::int64_t>(request.options, "views")) {
+      if (*v < 6 || *v > 9) return Fail("gufo.views", "gufo.views must be 6..9", field, error);
+      r.paint_views = static_cast<int>(*v);
+    }
+    if (const auto* v = Find<std::int64_t>(request.options, "resolution")) {
+      if (*v != 512 && *v != 768) return Fail("gufo.resolution", "gufo.resolution must be 512 or 768", field, error);
+      r.paint_view_size = static_cast<int>(*v);
+    }
+    if (const auto* v = Find<bool>(request.options, "super_resolution")) r.paint_super_resolution = *v;
+    if (const auto* v = Find<bool>(request.options, "pbr")) r.paint_pbr = *v;
+    if (const auto* v = Find<bool>(request.options, "all_references")) r.paint_all_references = *v;
+    r.resolution = r.paint_view_size;
+    r.preview = false;
+    r.print_ready = false;
     return true;
   }
   if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
@@ -479,7 +546,7 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   t += ",\"seconds_total\":" + JsonNumber(seconds);
   if (const std::string a = runner_->attribution(); !a.empty()) t += ",\"attribution\":" + JsonString(a);
   if (!print_json.empty()) t += ",\"print\":" + print_json;
-  if (!out.extra_json.empty()) t += ",\"rig\":" + out.extra_json;
+  if (!out.extra_json.empty()) t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : ",\"rig\":") + out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);
   return true;

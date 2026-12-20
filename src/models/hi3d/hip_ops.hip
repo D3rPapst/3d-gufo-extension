@@ -585,8 +585,8 @@ bool flash_enabled() {
     return on;
 }
 
+template <int D>
 void flash_attention(Context& c, const AttentionArgs& a) {
-    constexpr int D = 96;
     const unsigned tq = static_cast<unsigned>(a.tq), tk = static_cast<unsigned>(a.tk), H = static_cast<unsigned>(a.heads);
     const unsigned padded = flash_padded(tk);
     const std::size_t nq = std::size_t(H) * tq * D, nk = std::size_t(H) * tk * D, nv = std::size_t(H) * padded * D;
@@ -1088,6 +1088,14 @@ void linear(Context& c, const float* x, int m, const Linear& l, float* y, bool a
     }
 }
 
+void linear_half(Context& c, const std::uint16_t* xh, int m, const Linear& l, float* y, bool accumulate) {
+    if (m == 0) return;
+    if (!l.half) throw std::runtime_error("Hi3D linear_half: weights are not F16");
+    ProfileScope prof("linear F16 input (GEMM)");
+    prepare_output(l, m, y, accumulate);
+    gemm_f16(c, reinterpret_cast<const __half*>(xh), m, l, y, (accumulate || l.bias.size()) ? 1.f : 0.f);
+}
+
 void sparse_conv3(Context& c, const float* x, int n, int ci, const std::int32_t* nbr, const Linear& l, float* y) {
     if (n == 0) return;
     if (l.in != 27 * ci) throw std::runtime_error("Hi3D conv: weight is not [27*ci, co]");
@@ -1249,7 +1257,12 @@ void attention(Context& c, const AttentionArgs& a) {
     }
     if (a.half && a.fused && a.d == 96 && flash_enabled()) {
         ProfileScope prof("attention fused WMMA F16 (head 96)");
-        flash_attention(c, a);
+        flash_attention<96>(c, a);
+        return;
+    }
+    if (a.half && a.fused64 && a.d == 64 && flash_enabled()) {
+        ProfileScope prof("attention fused WMMA F16 (head 64)");
+        flash_attention<64>(c, a);
         return;
     }
     ProfileScope prof(a.half ? "attention dense F16 (GEMM - softmax - GEMM)" : "attention dense F32");

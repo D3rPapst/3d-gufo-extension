@@ -81,6 +81,18 @@
       ],
       "target": "gufo3d_provider_hip",
       "entry": "gufo3d_unirig_provider_register"
+    },
+    {
+      "id": "hy3dpaint",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.hy3dpaint"
+      ],
+      "model_ids": [
+        "hunyuan3d-2.1-paint"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_hy3dpaint_provider_register"
     }
   ],
   "options": [
@@ -391,6 +403,21 @@
         "testing"
       ],
       "role": "test"
+    },
+    "gufo3d_hy3dpaint_cpu": {
+      "requires": []
+    },
+    "gufo3d_hy3dpaint": {
+      "requires": [
+        "hip"
+      ]
+    },
+    "gufo3d_hy3dpaint_gpu_test": {
+      "requires": [
+        "hip",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "licenses": [
@@ -411,12 +438,14 @@
     "licenses/trellis2.txt",
     "licenses/triposg.txt",
     "licenses/unirig.txt",
+    "licenses/hunyuan3d-paint.txt",
+    "licenses/opencv.txt",
     "licenses/xatlas.txt",
     "third_party/xatlas/LICENSE"
   ],
   "docs": {
     "title": "gufo3d: image to 3D",
-    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations)",
+    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations); Hunyuan3D-2.1 Paint: a GLB and 1..4 reference images in, the same geometry with UVs and baked PBR textures out",
     "guide": "README.md"
   }
 }

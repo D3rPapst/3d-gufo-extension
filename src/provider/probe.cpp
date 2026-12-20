@@ -184,4 +184,16 @@ bool ResolveUnirig(std::string_view model_root, std::string* error) {
                              " needs unirig_skeleton.safetensors and unirig_skin.safetensors from tools/unirig/convert.py");
 }
 
+bool ProbeHy3dPaint(std::string_view model_root) {
+  const fs::path dir = PathOf(model_root);
+  return IsDirectory(dir) && IsFile(dir / "hy3dpaint_vae.safetensors") && IsFile(dir / "hy3dpaint_dino.safetensors") &&
+         MetadataOf(dir / "hy3dpaint_unet.safetensors", "format") == "gufo.hy3dpaint";
+}
+
+bool ResolveHy3dPaint(std::string_view model_root, std::string* error) {
+  if (ProbeHy3dPaint(model_root)) return true;
+  return SetError(error, "Hunyuan3D Paint: " + PathOf(model_root).string() +
+                             " needs hy3dpaint_unet / _vae / _dino (+ _esrgan) .safetensors from tools/hy3dpaint/convert.py");
+}
+
 }  // namespace gufo::models::gufo3d

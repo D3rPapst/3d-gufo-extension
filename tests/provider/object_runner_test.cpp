@@ -301,7 +301,40 @@ void TestGenerate() {
 
 }  // namespace
 
+// Hunyuan3D-2.1 Paint: mesh + references in, paint options mapped onto ObjektRequest.
+void TestPaint() {
+  Seen seen;
+  auto runner = Make(g::Model::kHy3dPaint, &seen);
+  Expect(runner->ModelId() == "hunyuan3d-2.1-paint", "paint model id");
+  const auto caps = runner->Capabilities();
+  bool mesh = false, view2 = false;
+  for (const auto& o : caps.request_options) {
+    mesh = mesh || o.name == "mesh";
+    view2 = view2 || o.name == "view_2";
+  }
+  Expect(mesh && view2 && caps.formats == std::vector<std::string>{"glb"}, "paint declares mesh / view_2, glb only");
+  std::string field, error;
+  auto r = Request();
+  Expect(!runner->ValidateRequest(r, &field, &error) && field == "gufo.mesh", "paint without mesh -> gufo.mesh");
+  r.options.insert_or_assign("mesh", std::string("data:model/gltf-binary;base64,") + Base64(kFakeGlb));
+  r.options.insert_or_assign("views", std::int64_t{5});
+  Expect(!runner->ValidateRequest(r, &field, &error) && field == "gufo.views", "paint views 5 -> gufo.views");
+  r.options.insert_or_assign("views", std::int64_t{8});
+  r.options.insert_or_assign("resolution", std::int64_t{768});
+  r.options.insert_or_assign("all_references", false);
+  ObjektRequest m;
+  Expect(runner->MapRequest(r, &m, &field, &error), "paint maps: " + error);
+  Expect(m.mesh_glb == kFakeGlb && m.paint_views == 8 && m.paint_view_size == 768 && !m.paint_all_references &&
+             m.steps == 12 && m.seed == 0 && m.width == 4,
+         "paint mapping");
+  auto none = Request();
+  none.image.reset();
+  none.options = r.options;
+  Expect(!runner->ValidateRequest(none, &field, &error) && field == "image", "paint without image -> image");
+}
+
 int main() {
+  TestPaint();
   TestCapabilities();
   TestDataUrl();
   TestValidation();
