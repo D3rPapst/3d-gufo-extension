@@ -16,6 +16,54 @@ double since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
 
+// Head joint: "J_Bip_C_Head" (vroid), else the highest leaf whose parent has one child, at depth >= 3, and
+// which is above every other joint. -1 when nothing fits (e.g. a non-humanoid object).
+int find_head(const Skeleton& sk) {
+    const int J = static_cast<int>(sk.joints.size());
+    for (int j = 0; j < J; ++j)
+        if (sk.names[j] == "J_Bip_C_Head") return j;
+    std::vector<int> nchild(J, 0);
+    for (int j = 0; j < J; ++j)
+        if (sk.parents[j] >= 0) ++nchild[sk.parents[j]];
+    int best = -1;
+    for (int j = 0; j < J; ++j) {
+        if (nchild[j] != 0 || sk.parents[j] < 0 || nchild[sk.parents[j]] != 1) continue;
+        int depth = 0;
+        for (int p = j; p >= 0; p = sk.parents[p]) ++depth;
+        if (depth < 3) continue;
+        if (best < 0 || sk.joints[j][2] > sk.joints[best][2]) best = j;
+    }
+    if (best < 0) return -1;
+    for (int j = 0; j < J; ++j)
+        if (j != best && sk.joints[j][2] >= sk.joints[best][2]) return -1;
+    return best;
+}
+
+// Rigid head on the reskinned weights rs [V x J] (vertices and joints in the same frame, Z up):
+// a vertex becomes 100 % head when its strongest bone is the head or one of its ancestors and it lies above
+// the head joint, or when its strongest bone is the head and it lies above the neck joint. Returns the count.
+std::size_t rigid_head(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Vec3>& joints,
+                       std::vector<float>* rs) {
+    const int head = find_head(sk);
+    if (head < 0) return 0;
+    const int J = static_cast<int>(sk.joints.size());
+    std::vector<char> chain(J, 0);
+    for (int p = head; p >= 0; p = sk.parents[p]) chain[p] = 1;
+    const int neck = sk.parents[head];
+    const float zh = joints[head][2], zn = joints[neck][2];
+    std::size_t n = 0;
+    for (std::size_t v = 0; v < verts.size(); ++v) {
+        float* row = rs->data() + v * J;
+        const int top = static_cast<int>(std::max_element(row, row + J) - row);
+        const float z = verts[v][2];
+        if (!((chain[top] && z >= zh) || (top == head && z >= zn))) continue;
+        std::fill(row, row + J, 0.f);
+        row[head] = 1.f;
+        ++n;
+    }
+    return n;
+}
+
 }  // namespace
 
 bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t> glb, const RigOptions& o,
@@ -138,7 +186,12 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     // ---- reskin onto the welded vertices, top 4
     t0 = std::chrono::steady_clock::now();
     report("reskin", 900);
-    const std::vector<float> rs = reskin(ss.points, pred, ms, sk.parents, J);
+    std::vector<float> rs = reskin(ss.points, pred, ms, sk.parents, J);
+    if (o.rigid_head) {
+        const std::size_t n = rigid_head(sk, ms.vertices, joints2, &rs);
+        out->warnings.push_back(n ? "rigid head: " + std::to_string(n) + " vertices set to the head bone"
+                                  : "rigid head: no head joint found, weights unchanged");
+    }
     out->seconds_reskin = since(t0);
     t0 = std::chrono::steady_clock::now();
     report("export", 970);

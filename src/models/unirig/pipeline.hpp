@@ -21,6 +21,8 @@ struct RigOptions {
     bool greedy = false;
     int beams = 15;
     int max_new_tokens = 2048;
+    // After skinning: vertices of the skull region get weight 1 on the head joint (see rigid_head()).
+    bool rigid_head = true;
     const std::atomic<bool>* cancel = nullptr;
     // permille of the whole job
     std::function<void(const std::string& phase, int done, int total)> progress;

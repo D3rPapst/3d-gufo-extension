@@ -156,6 +156,8 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
                                        "Required: the mesh to rig, base64 GLB or a data URL (geometry, UVs and textures are kept)"));
     c.request_options.push_back(Option("skeleton_class", OptionType::kString,
                                        "Skeleton style token: articulationxl (default, any object) or vroid (humanoid with fingers, VRoid bone names)"));
+    c.request_options.push_back(Option("rigid_head", OptionType::kBoolean,
+                                       "Default true: the whole head (hair, glasses) follows the head bone 100 %; false = raw network weights"));
     return c;
   }
   c.prompt = MediaSupport::kUnsupported;
@@ -269,6 +271,7 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
         return Fail("gufo.skeleton_class", "gufo.skeleton_class must be \"articulationxl\" or \"vroid\"", field, error);
       r.rig_class = *v;
     }
+    if (const auto* v = Find<bool>(request.options, "rigid_head")) r.rig_rigid_head = *v;
     r.preview = false;
     r.print_ready = false;
     r.steps = 1;

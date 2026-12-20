@@ -48,6 +48,8 @@ struct ObjektRequest {
     int max_tokens = 0;
     // UniRig (rigging): skeleton class token, "articulationxl" (default) or "vroid".
     std::string rig_class;
+    // UniRig: skull region follows the head joint 100 % (default on).
+    bool rig_rigid_head = true;
 };
 
 struct ObjektResult {

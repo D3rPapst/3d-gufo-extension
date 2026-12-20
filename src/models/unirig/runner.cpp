@@ -38,6 +38,7 @@ public:
         RigOptions o;
         o.seed = r.seed;
         if (!r.rig_class.empty()) o.cls = r.rig_class;
+        o.rigid_head = r.rig_rigid_head;
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
