@@ -52,13 +52,14 @@ if(TARGET gufo3d_xatlas)
   endif()
 endif()
 
-# Print-ready meshes: voxel closing, marching cubes, snap onto the surface, Taubin, colours,
-# millimetre scale, STL / GLB. CPU only. TripoSG's marching cubes lives here so the generators
-# and the print step share it.
+# Print-ready meshes (voxel closing, marching cubes, snap onto the surface, Taubin, colours,
+# millimetre scale, STL / GLB) and the input alpha cleanup (detached islands). CPU only. TripoSG's
+# marching cubes lives here so the generators and the print step share it.
 gufo_extension_target(
   NAME gufo3d_mesh_print
   SOURCES
     src/core/mesh/print_ready.cpp
+    src/core/image/alpha_islands.cpp
     src/models/triposg/marching_cubes.cpp
   LINK_LIBRARIES
     gufo_ext_runtime
@@ -105,6 +106,7 @@ gufo_extension_target(
     src/models/trellis2/glb_writer.cpp
     src/models/trellis2/mesh_preview.cpp
     src/models/trellis2/mesh_post.cpp
+    src/models/trellis2/remesh.cpp
   LINK_LIBRARIES
     gufo3d_triposg_cpu
     gufo3d_xatlas
@@ -183,11 +185,12 @@ function(gufo3d_test name source library)
 endfunction()
 
 gufo3d_test(gufo3d_mesh_print_ready_test tests/core/mesh_print_ready_test.cpp gufo3d_mesh_print)
+gufo3d_test(gufo3d_alpha_islands_test tests/core/alpha_islands_test.cpp gufo3d_mesh_print)
 foreach(name marching_cubes glb_writer preprocess dinov2_cpu dit_cpu vae_cpu sdf_grid)
   gufo3d_test(gufo3d_triposg_${name}_test tests/models/triposg/${name}_test.cpp gufo3d_triposg_cpu)
 endforeach()
 foreach(name sparse_conv scheduler flow_sampler cascade model_description dinov3_cpu dit_cpu ss_dec_cpu
-             preprocess sparse_dec_cpu dual_grid_mesh glb_writer mesh_post texture_bake png)
+             preprocess sparse_dec_cpu dual_grid_mesh glb_writer mesh_post texture_bake png remesh)
   gufo3d_test(gufo3d_trellis2_${name}_test tests/models/trellis2/${name}_test.cpp gufo3d_trellis2_cpu)
 endforeach()
 gufo3d_test(gufo3d_hi3d_cpu_test tests/models/hi3d/hi3d_cpu_test.cpp gufo3d_hi3d_cpu)

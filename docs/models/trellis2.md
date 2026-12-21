@@ -34,6 +34,46 @@ measured yet.
 **Built with DINOv3.** The image encoder is DINOv3 ViT-L/16 (Meta), gated on Hugging Face
 under the DINOv3 License. It is not part of the published weights; convert it yourself (below).
 
+## Mesh extraction and export
+
+The shape decoder's flexible dual grid is turned into triangles exactly like the original's
+inference path (`o_voxel.convert.flexible_dual_grid_to_mesh`: one vertex per voxel, one quad
+per flagged edge whose four voxels are active, split by the softplus weights, no winding). That
+surface is not a mesh you can export: it has holes where the predicted edge flags disagree,
+half of its quads face inwards, and thin parts (hair strands, sleeves, ears) are sheets whose
+front and back share the same voxel vertices, which gives edges with four faces and normals that
+cancel out (dark spots). The original never exports it directly: its GLB export
+(`o_voxel.postprocess.to_glb(..., remesh=True, remesh_band=1, remesh_project=0)` in `example.py`
+and `app.py`) fills small holes and then rebuilds the surface with CuMesh
+`remesh_narrow_band_dc` before simplifying.
+
+Since 0.3.1 the worker does the same on the CPU (`src/models/trellis2/remesh.cpp`): the unsigned
+distance to the raw triangles is evaluated on a sparse grid around the surface (8^3 bricks), the
+level set "distance = one cell" is extracted by dual contouring, so the result is closed and
+consistently wound one cell outside the raw surface. Two additions over the original: grid
+corners not reachable from the outside are filled (only the outer shell is kept; the original
+also keeps the inner offset shell inside the object), and the inside/outside field is made
+well-composed before contouring, so there are no non-manifold edges either. Pieces below
+0.02 % of the faces are dropped, then the quadric decimation runs to `max_faces` (it keeps closed
+manifold meshes closed and manifold).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GUFO_TRELLIS2_REMESH` | on | `0` exports the raw dual-grid surface as before 0.3.1 |
+| `GUFO_TRELLIS2_REMESH_MAX_RES` | `1024` | remesh grid cap (`0` = the decoder grid, 1536 for `resolution: 1536`) |
+| `GUFO_TRELLIS2_DUMP_RAW` | unset | writes the raw mesh (GTRM, see `remesh.hpp`) for `remesh_test` |
+
+The job telemetry carries `mesh: {remesh_resolution, open_edges, nonmanifold_edges, components}`.
+Measured on the CPU of the 64 GB Strix Halo (OpenMP, 16 threads) with a 512 figure: remesh
+2.9 M faces in 3-4 s, decimation to 500 000 faces 23 s; at 1024 the remesh of a 0.6 M-face input
+took 28 s and 0.7 GB.
+
+**Input images.** Every view first loses small detached alpha islands (8-connected parts of
+alpha > 0 below 0.5 % of the largest): a few stray opaque pixels in the corners otherwise make
+the original's crop (box of alpha > 0.8) the whole frame, and the object comes out small, flat
+and with stray triangles at the corners. The telemetry reports `alpha_islands_dropped` and
+`alpha_pixels_dropped` when that happened. This applies to every model of the extension.
+
 ## Files
 
 One safetensors per part, tensor names unchanged except the per-head qk RMS gammas (flattened)

@@ -3,6 +3,7 @@
 #include "src/models/trellis2/runner.hpp"
 
 #include <algorithm>
+#include <string>
 
 #include "src/models/trellis2/pipeline.hpp"
 

@@ -15,6 +15,7 @@
 #include "src/models/trellis2/dinov3.hpp"
 #include "src/models/trellis2/dit.hpp"
 #include "src/models/trellis2/dual_grid_mesh.hpp"
+#include "src/models/trellis2/remesh.hpp"
 #include "src/models/trellis2/glb_writer.hpp"
 #include "src/models/trellis2/mesh_post.hpp"
 #include "src/models/trellis2/mesh_preview.hpp"
@@ -415,9 +416,48 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
          std::to_string(mesh.faces.size()) + " faces, holes filled " + std::to_string(hf.filled));
     { std::vector<float>().swap(dual); std::vector<float>().swap(wgt); std::vector<std::uint8_t>().swap(inter); }   // host RAM
     std::vector<float>().swap(dec.outputs);
+    if (const char* dump = std::getenv("GUFO_TRELLIS2_DUMP_RAW")) {   // raw mesh for tests/models/trellis2/remesh_test.cpp
+        if (!write_mesh_dump(mesh, dump)) diag(std::string("mesh: could not write ") + dump);
+    }
+    // Remesh like the original export (o_voxel.postprocess.to_glb(remesh=True, remesh_band=1,
+    // remesh_project=0)): the dual-grid quads leave holes, flipped and non-manifold edges and
+    // zero-thickness sheets (front and back share the same voxel vertices), which the hole
+    // filling cannot repair. The narrow-band dual contouring rebuilds a closed, edge-manifold,
+    // consistently wound surface one cell outside the raw one. GUFO_TRELLIS2_REMESH=0 keeps the
+    // raw surface (the 2.2.31 behaviour); GUFO_TRELLIS2_REMESH_MAX_RES caps the grid (default 1024,
+    // 0 = the decoder grid).
+    const char* remesh_env = std::getenv("GUFO_TRELLIS2_REMESH");
+    if (!(remesh_env != nullptr && std::string(remesh_env) == "0")) {
+        RemeshOptions ro;
+        int cap = 1024;
+        if (const char* s = std::getenv("GUFO_TRELLIS2_REMESH_MAX_RES")) cap = std::max(0, std::atoi(s));
+        ro.resolution = cap > 0 ? std::min(res, cap) : res;
+        RemeshStats rs;
+        Mesh remeshed = remesh_narrow_band(mesh, ro, &rs);
+        if (!remeshed.faces.empty()) {
+            mesh = std::move(remeshed);
+            // Specks (stray voxels of the decoder) become tiny closed blobs: drop pieces below
+            // 0.02 % of the faces (at least 32).
+            const std::size_t speck = std::max<std::size_t>(32, mesh.faces.size() / 5000);
+            const std::size_t specks = remove_small_components(&mesh, speck);
+            result->remesh_resolution = ro.resolution;
+            result->small_components_removed += specks;
+            diag("remesh: grid " + std::to_string(ro.resolution) + ", " + std::to_string(mesh.faces.size()) + " faces, bricks " +
+                 std::to_string(rs.bricks) + ", cavity corners " + std::to_string(rs.cavity_corners) + ", repaired corners " +
+                 std::to_string(rs.repaired_corners) + ", unresolved " + std::to_string(rs.unresolved_cells) + ", missing quads " +
+                 std::to_string(rs.missing_quads) + ", specks removed " + std::to_string(specks) + "; udf " + std::to_string(rs.seconds_udf) +
+                 " s, flood " + std::to_string(rs.seconds_flood) + " s, repair " + std::to_string(rs.seconds_repair) + " s, contour " +
+                 std::to_string(rs.seconds_contour) + " s");
+        }
+    }
     report("mesh", 2, 3);
     if (o.max_faces > 0 && mesh.faces.size() > static_cast<std::size_t>(o.max_faces))
         mesh = decimate_mesh(mesh, static_cast<std::size_t>(o.max_faces));
+    {
+        const TopologyStats ts = topology_stats(mesh);
+        result->nonmanifold_edges = ts.nonmanifold_edges;
+        result->components = ts.components;
+    }
     // Colours after decimation, in the z-up voxel frame: trilinear voxel attributes per vertex
     // (seam caps take the nearest active voxel within 8 voxels); with texture_size > 0 the mesh is
     // unwrapped (xatlas) and the attributes are baked into PBR textures instead.
