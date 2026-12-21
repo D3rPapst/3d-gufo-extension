@@ -47,6 +47,19 @@
       "entry": "gufo3d_hunyuan3d_provider_register"
     },
     {
+      "id": "hunyuan3d_mv",
+      "capability": "object_generation",
+      "keys": [
+        "safetensors:gufo.hunyuan3d_mv"
+      ],
+      "model_ids": [
+        "hunyuan3d-2mv",
+        "hunyuan3d-2mv-turbo"
+      ],
+      "target": "gufo3d_provider_hip",
+      "entry": "gufo3d_hunyuan3d_mv_provider_register"
+    },
+    {
       "id": "hi3d",
       "capability": "object_generation",
       "keys": [
@@ -139,6 +152,9 @@
       "requires": []
     },
     "gufo3d_hunyuan3d_cpu": {
+      "requires": []
+    },
+    "gufo3d_hunyuan3d_mv_cpu": {
       "requires": []
     },
     "gufo3d_direct3d_v3_cpu": {
@@ -321,6 +337,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_hunyuan3d_mv_cpu_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_direct3d_v3_cpu_test": {
       "requires": [
         "testing"
@@ -352,6 +374,11 @@
         "hip"
       ]
     },
+    "gufo3d_hunyuan3d_mv": {
+      "requires": [
+        "hip"
+      ]
+    },
     "gufo3d_direct3d_v3": {
       "requires": [
         "hip"
@@ -370,6 +397,13 @@
       "role": "test"
     },
     "gufo3d_hunyuan3d_gpu_test": {
+      "requires": [
+        "hip",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_hunyuan3d_mv_gpu_test": {
       "requires": [
         "hip",
         "testing"
@@ -446,6 +480,8 @@
     "licenses/hi3d.txt",
     "licenses/hunyuan3d-2.1-notice.txt",
     "licenses/hunyuan3d-2.1.txt",
+    "licenses/hunyuan3d-2.0-notice.txt",
+    "licenses/hunyuan3d-2.0.txt",
     "licenses/trellis.txt",
     "licenses/trellis2.txt",
     "licenses/triposg.txt",
@@ -457,7 +493,7 @@
   ],
   "docs": {
     "title": "gufo3d: image to 3D",
-    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations); Hunyuan3D-2.1 Paint: a GLB and 1..4 reference images in, the same geometry with UVs and baked PBR textures out",
+    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, Hunyuan3D-2.1, Hunyuan3D-2mv) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hunyuan3D-2mv: 1..4 views tagged front/left/back/right, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations); Hunyuan3D-2.1 Paint: a GLB and 1..4 reference images in, the same geometry with UVs and baked PBR textures out",
     "guide": "README.md"
   }
 }

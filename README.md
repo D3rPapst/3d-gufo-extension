@@ -24,7 +24,7 @@ the GPU test program (F-score@0.005 1.0, Chamfer 0.11 % of the diagonal, 2 304 5
 
 | Item | Value |
 | --- | --- |
-| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hunyuan3d`, `hi3d`, `direct3d` (capability `object_generation`, experimental) |
+| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hunyuan3d`, `hunyuan3d_mv`, `hi3d`, `direct3d` (capability `object_generation`, experimental) |
 | Maintainer | [@D3rPapst](https://github.com/D3rPapst) |
 | Extension API | `>= 0.3.82` (the experimental media capabilities of gufo-org/gufo#1832) |
 | Platforms | windows (AMD Strix Halo, `gfx1151`); Linux untested, not claimed |
@@ -39,6 +39,7 @@ One server runs one model. Gufo picks the provider whose probe claims `--model`:
 gufo serve object-generation --model <models>\triposg\triposg.safetensors
 gufo serve object-generation --model <models>\trellis2 --trellis2-texture
 gufo serve object-generation --model <models>\hunyuan3d-2.1-shape.safetensors
+gufo serve object-generation --model <models>\hunyuan3d-2mv-turbo.safetensors --max-request-bytes 134217728
 gufo serve object-generation --model <models>\Hi3Dv1.0 --max-request-bytes 134217728
 gufo serve object-generation --model <models>\Direct3D-V3-1.1 --max-request-bytes 134217728
 ```
@@ -57,12 +58,14 @@ gufo serve object-generation --model <models>\Direct3D-V3-1.1 --max-request-byte
 | --- | --- | --- |
 | `image` | all, required | PNG with alpha (the object cut out), or JPEG/WebP |
 | `seed`, `steps` | all | sampler seed (default 42) and steps (TripoSG and Hunyuan3D 50, TRELLIS.2 12, Hi3D 25, Direct3D-V3 15 per stage; at most 200) |
-| `guidance` | triposg, hunyuan3d, direct3d-v3 | CFG scale (default 7 / 5 / 4, 0..30) |
+| `guidance` | triposg, hunyuan3d, hunyuan3d-2mv, direct3d-v3 | CFG scale (default 7 / 5 / 5 / 4, 0..30); hunyuan3d-2mv-turbo: the guidance input of the distilled DiT (default 5, no CFG) |
 | `response_format` | all | `glb` (default) or `stl` (the print step's binary STL, millimetres, Z up) |
 | `gufo.resolution` | all | TripoSG 256 / 512, Hunyuan3D 256 / 384 / 512, TRELLIS.2 512 / 1024 / 1536, Hi3D and Direct3D-V3 512 / 1024 / 1536 |
 | `gufo.max_faces` | all | decimate to at most this many faces (default 200 000, Direct3D-V3 4 000 000; 0 keeps all) |
 | `gufo.max_tokens` | direct3d-v3 | most 8^3 SDF patches per stage (1..180 000, default 180 000) |
-| `gufo.view_2` .. `gufo.view_4` | trellis2 | further views of the same object (base64 or data URL) |
+| `gufo.view_2` .. `gufo.view_4` | trellis2, hunyuan3d-2mv | further views of the same object (base64 or data URL); for hunyuan3d-2mv they mean left, back, right |
+| `gufo.image_view` | hunyuan3d-2mv | which view `image` shows: `front` (default), `left`, `back`, `right` |
+| `gufo.view_front` / `view_left` / `view_back` / `view_right` | hunyuan3d-2mv | a further view from that side (1..4 views in all, each side once) |
 | `gufo.multi_mode` | trellis2 | `stochastic` (default) or `multidiffusion` for several views |
 | `gufo.texture`, `gufo.texture_size` | trellis2 | texture flow (server started with `--trellis2-texture`); 0 = vertex colours, else baked PBR textures |
 | `gufo.mesh` | hi3d, direct3d-v3, required | the coarse mesh to refine: base64 GLB or data URL (for example a `hunyuan3d` result) |
@@ -99,6 +102,7 @@ send its GLB as `gufo.mesh` together with the same image to a `hi3d` or `direct3
 | `triposg` | image → shape (GLB) | [VAST-AI/TripoSG](https://huggingface.co/VAST-AI/TripoSG) | MIT | [D3rPapst/triposg-gufo](https://huggingface.co/D3rPapst/triposg-gufo) (3.9 GB) |
 | `trellis2` | image (1-4 views) → shape with vertex colours or PBR textures, 512 / 1024 / 1536 | [microsoft/TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) | MIT | [D3rPapst/trellis2-gufo](https://huggingface.co/D3rPapst/trellis2-gufo) (9.8 GB) + DINOv3 (convert yourself) |
 | `hunyuan3d-2.1` | image → closed coarse shape | [tencent/Hunyuan3D-2.1](https://huggingface.co/tencent/Hunyuan3D-2.1) | Tencent Hunyuan 3D 2.1 Community License (**not valid in the EU, UK and South Korea**) | convert yourself, not published |
+| `hunyuan3d-2mv`, `hunyuan3d-2mv-turbo` | 1-4 tagged views (front / left / back / right) → closed shape | [tencent/Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) | Tencent Hunyuan 3D 2.0 Community License (**not valid in the EU, UK and South Korea**) | convert yourself, not published |
 | `hi3d` | coarse mesh + image → fine closed mesh (shape only) | [hi3d-official/Hi3Dv1.0](https://huggingface.co/hi3d-official/Hi3Dv1.0) | Hi3D Open License 1.0 ("Powered by Hi3D 1.0") | official safetensors, no conversion |
 | `direct3d-v3` | aligned coarse mesh + image → fine mesh (shape only), 512 / 1024 / 1536 | [wushuang98/Direct3D-V3-1.1](https://huggingface.co/wushuang98/Direct3D-V3-1.1) | MIT; image encoder DINOv3 License | official safetensors, no conversion, + the gated DINOv3 ViT-H+/16 |
 
@@ -120,6 +124,10 @@ python -P -E tools\trellis2\convert_hf_to_gufo.py --trellis2 <TRELLIS.2-4B snaps
 # Hunyuan3D-2.1 shape (check the licence territory first)
 python -I tools\hunyuan3d\convert_to_gufo.py <Hunyuan3D-2.1>\hunyuan3d-dit-v2-1\model.fp16.ckpt <models>\hunyuan3d-2.1-shape.safetensors
 
+# Hunyuan3D-2mv (normal or turbo; the variant comes from the config.yaml beside the file; check the licence territory first)
+python -I tools\hunyuan3d_mv\convert_to_gufo.py <Hunyuan3D-2mv>\hunyuan3d-dit-v2-mv\model.fp16.safetensors <models>\hunyuan3d-2mv.safetensors
+python -I tools\hunyuan3d_mv\convert_to_gufo.py <Hunyuan3D-2mv>\hunyuan3d-dit-v2-mv-turbo\model.fp16.safetensors <models>\hunyuan3d-2mv-turbo.safetensors
+
 # Hi3D: the official files are read directly
 hf download hi3d-official/Hi3Dv1.0 --local-dir <models>\Hi3Dv1.0
 
@@ -130,7 +138,7 @@ hf download facebook/dinov3-vith16plus-pretrain-lvd1689m --local-dir <models>\fa
 
 Per-model notes (architecture, measurements against the PyTorch references, limits):
 [triposg](docs/models/triposg.md), [trellis2](docs/models/trellis2.md),
-[hunyuan3d](docs/models/hunyuan3d.md), [hi3d](docs/models/hi3d.md), [direct3d-v3](docs/models/direct3d-v3.md).
+[hunyuan3d](docs/models/hunyuan3d.md), [hunyuan3d-2mv](docs/models/hunyuan3d-2mv.md), [hi3d](docs/models/hi3d.md), [direct3d-v3](docs/models/direct3d-v3.md).
 
 ## Print step
 

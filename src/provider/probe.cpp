@@ -124,6 +124,13 @@ bool ResolveHunyuan3d(std::string_view model_root, std::string* error) {
                               error);
 }
 
+bool ProbeHunyuan3dMv(std::string_view model_root) { return ProbeConvertedFile(model_root, "gufo.hunyuan3d_mv.format"); }
+
+bool ResolveHunyuan3dMv(std::string_view model_root, std::string* error) {
+  return ResolveConvertedFile(model_root, "gufo.hunyuan3d_mv.format", "Hunyuan3D-2mv",
+                              "tools/hunyuan3d_mv/convert_to_gufo.py", error);
+}
+
 bool ProbeTrellis2(std::string_view model_root) {
   const fs::path dir = PathOf(model_root);
   if (!IsDirectory(dir)) return false;

@@ -26,6 +26,9 @@ using ext::OptionType;
 using experimental::MediaSupport;
 
 constexpr const char* kViewOptions[kMaxExtraViews] = {"view_2", "view_3", "view_4"};
+// Hunyuan3D-2mv: named views (index = view id) and the tags of the positional view_2..4.
+constexpr const char* kNamedViewOptions[4] = {"view_front", "view_left", "view_back", "view_right"};
+constexpr const char* kViewTags[4] = {"front", "left", "back", "right"};
 constexpr int kMaxSteps = 200;
 constexpr double kMaxGuidance = 30.0;
 constexpr std::int64_t kMaxFaces = 5'000'000;
@@ -130,6 +133,7 @@ std::string_view ProviderId(Model model) {
     case Model::kTriposg: return "triposg";
     case Model::kTrellis2: return "trellis2";
     case Model::kHunyuan3d: return "hunyuan3d";
+    case Model::kHunyuan3dMv: return "hunyuan3d_mv";
     case Model::kHi3d: return "hi3d";
     case Model::kDirect3dV3: return "direct3d";
     case Model::kUnirig: return "unirig";
@@ -140,6 +144,7 @@ std::string_view ProviderId(Model model) {
 
 std::string_view PublicModelId(Model model) {
   if (model == Model::kHunyuan3d) return "hunyuan3d-2.1";
+  if (model == Model::kHunyuan3dMv) return "hunyuan3d-2mv";
   if (model == Model::kDirect3dV3) return "direct3d-v3";
   if (model == Model::kHy3dPaint) return "hunyuan3d-2.1-paint";
   return ProviderId(model);
@@ -192,13 +197,15 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
   c.seed = true;
   c.steps = true;
   // TRELLIS.2 and Hi3D sample without classifier-free guidance.
-  c.guidance = model == Model::kTriposg || model == Model::kHunyuan3d || model == Model::kDirect3dV3;
+  // Hunyuan3D-2mv: CFG scale (normal) or the guidance input of the distilled DiT (turbo).
+  c.guidance = model == Model::kTriposg || model == Model::kHunyuan3d || model == Model::kHunyuan3dMv ||
+               model == Model::kDirect3dV3;
   // glb: the model's mesh (or the print GLB with print_ready); stl: the print step's STL.
   c.formats = {"glb", "stl"};
   auto& o = c.request_options;
   const char* resolution_help =
       model == Model::kTriposg    ? "Marching-cubes grid: 256 or 512 (default)"
-      : model == Model::kHunyuan3d ? "Decoding grid: 256, 384 or 512 (default)"
+      : model == Model::kHunyuan3d || model == Model::kHunyuan3dMv ? "Decoding grid: 256, 384 or 512 (default)"
       : model == Model::kHi3d      ? "Refinement ladder: 512, 1024 (default) or 1536"
       : model == Model::kDirect3dV3 ? "Last stage of the cascade: 512, 1024 (default) or 1536 (when shape_transformers_1536 is installed)"
                                    : "512 (default; 256 runs as 512), or 1024 / 1536 when the 1024 flows are installed";
@@ -218,6 +225,17 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
     for (const char* name : kViewOptions)
       o.push_back(Option(name, OptionType::kString,
                          "A further view of the same object: base64 PNG with alpha or a data URL"));
+  }
+  if (model == Model::kHunyuan3dMv) {
+    o.push_back(Option("image_view", OptionType::kString,
+                       "Which view `image` shows: front (default), left, back or right"));
+    for (const char* name : kNamedViewOptions)
+      o.push_back(Option(name, OptionType::kString,
+                         "A further view of the same object from that side (base64 PNG with alpha or a data URL)"));
+    for (const char* name : kViewOptions)
+      o.push_back(Option(name, OptionType::kString,
+                         "Positional further view: view_2 = left, view_3 = back, view_4 = right (as the reference order "
+                         "front, left, back, right)"));
   }
   if (model == Model::kHi3d || model == Model::kDirect3dV3)
     o.push_back(Option("mesh", OptionType::kString,
@@ -279,7 +297,48 @@ experimental::ObjectGenerationCapabilities ObjectRunner::Capabilities() const {
   return CapabilitiesFor(model_);
 }
 
-std::string ObjectRunner::ModelId() const { return std::string(PublicModelId(model_)); }
+std::string ObjectRunner::ModelId() const {
+  if (runner_) {
+    if (std::string id = runner_->model_id(); !id.empty()) return id;
+  }
+  return std::string(PublicModelId(model_));
+}
+
+bool MapHunyuan3dMvViews(const ext::ParsedOptions& o, triposg::ObjektRequest* out, std::string* field,
+                         std::string* error) {
+  triposg::ObjektRequest& r = *out;
+  int main_view = 0;
+  if (const auto* v = Find<std::string>(o, "image_view")) {
+    main_view = -1;
+    for (int i = 0; i < 4; ++i)
+      if (*v == kViewTags[i]) main_view = i;
+    if (main_view < 0)
+      return Fail("gufo.image_view", "gufo.image_view must be \"front\", \"left\", \"back\" or \"right\"", field, error);
+  }
+  std::string given_by[4];
+  given_by[main_view] = "image";
+  r.view_ids = {main_view};
+  r.more_views.clear();
+  auto take = [&](int id, const char* name, const std::string& text) {
+    if (!given_by[id].empty())
+      return Fail(std::string("gufo.") + name,
+                  std::string("the ") + kViewTags[id] + " view is given twice (" + given_by[id] + " and gufo." + name + ")",
+                  field, error);
+    triposg::ObjektView view;
+    if (!DecodeView(name, text, &view, field, error)) return false;
+    given_by[id] = std::string("gufo.") + name;
+    r.view_ids.push_back(id);
+    r.more_views.push_back(std::move(view));
+    return true;
+  };
+  for (int i = 0; i < 4; ++i)
+    if (const auto* v = Find<std::string>(o, kNamedViewOptions[i]))
+      if (!take(i, kNamedViewOptions[i], *v)) return false;
+  for (int k = 0; k < kMaxExtraViews; ++k)
+    if (const auto* v = Find<std::string>(o, kViewOptions[k]))
+      if (!take(k + 1, kViewOptions[k], *v)) return false;
+  return true;
+}
 
 bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& request, triposg::ObjektRequest* out,
                               std::string* field, std::string* error) const {
@@ -404,6 +463,7 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
     if (static_cast<int>(r.more_views.size()) + 1 > runner_->max_views())
       return Fail("gufo.view_2", "this model takes at most " + std::to_string(runner_->max_views()) + " views", field, error);
   }
+  if (model_ == Model::kHunyuan3dMv && !MapHunyuan3dMvViews(o, &r, field, error)) return false;
   if (model_ == Model::kDirect3dV3) {
     if (const auto* v = Find<std::int64_t>(o, "max_tokens")) {
       if (*v < 1 || *v > kDirect3dMaxTokens)
@@ -563,7 +623,11 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   if (islands.dropped > 0)
     t += ",\"alpha_islands_dropped\":" + std::to_string(islands.dropped) + ",\"alpha_pixels_dropped\":" + std::to_string(islands.dropped_pixels);
   if (!out.extra_json.empty())
-    t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : (model_ == Model::kTrellis2 ? ",\"mesh\":" : ",\"rig\":")) + out.extra_json;
+    t += (model_ == Model::kHy3dPaint      ? ",\"paint\":"
+          : model_ == Model::kTrellis2    ? ",\"mesh\":"
+          : model_ == Model::kHunyuan3dMv ? ",\"multiview\":"
+                                          : ",\"rig\":") +
+         out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);
   return true;

@@ -27,6 +27,9 @@ struct ObjektRequest {
     int width = 0, height = 0;
     std::vector<ObjektView> more_views;   // views 2..n (`images`), empty for one image
     std::string multi_mode = "stochastic";   // several views: stochastic | multidiffusion
+    // Hunyuan3D-2mv: view index of `rgba` and of each `more_views` entry (front 0, left 1, back 2,
+    // right 3); empty = front, left, back, right in that order.
+    std::vector<int> view_ids;
     int steps = 50;
     float guidance = 7.f;
     std::uint64_t seed = 42;
@@ -89,6 +92,8 @@ public:
     // CFG scale when the request omits `guidance` (TripoSG 7, Hunyuan3D-2.1 5).
     virtual float default_guidance() const { return 7.f; }
     virtual std::string capability_note() const { return "shape"; }
+    // Public model id when one provider serves several (Hunyuan3D-2mv normal / turbo), "" = the provider's.
+    virtual std::string model_id() const { return ""; }
     // Attribution the model's licences ask for, shown in /v1/models ("" = none).
     virtual std::string attribution() const { return ""; }
     // Accepted `resolution` values (TripoSG: 256 / 512; TRELLIS.2 adds 1024 / 1536 when the

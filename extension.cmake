@@ -149,6 +149,20 @@ gufo_extension_target(
 )
 gufo3d_public_root(gufo3d_hunyuan3d_cpu)
 
+# Hunyuan3D-2mv (multi-view shape) CPU side: converted-file info, FP32 references of the DINOv2-giant
+# view encoder and the Flux-like DiT; preprocessing and the VAE decoder come from hunyuan3d / triposg.
+gufo_extension_target(
+  NAME gufo3d_hunyuan3d_mv_cpu
+  SOURCES
+    src/models/hunyuan3d_mv/model_cpu.cpp
+  LINK_LIBRARIES
+    gufo3d_hunyuan3d_cpu
+    gufo3d_triposg_cpu
+    gufo_ext_runtime
+)
+gufo3d_public_root(gufo3d_hunyuan3d_mv_cpu)
+gufo3d_use_openmp(gufo3d_hunyuan3d_mv_cpu)
+
 # Direct3D-V3 CPU side: stage configs, voxelisation into 8^3 SDF patches, window partitions,
 # RoPE tables, sparse marching cubes, hole filling, image preprocessing and the cascade.
 gufo_extension_target(
@@ -210,6 +224,7 @@ gufo_extension_target(
     src/models/trellis2/runner_stub.cpp
     src/models/hi3d/runner_stub.cpp
     src/models/hunyuan3d/runner_stub.cpp
+    src/models/hunyuan3d_mv/runner_stub.cpp
     src/models/direct3d_v3/runner_stub.cpp
     src/models/unirig/runner_stub.cpp
     src/models/hy3dpaint/runner_stub.cpp
@@ -255,6 +270,11 @@ gufo3d_test(gufo3d_hi3d_cpu_test tests/models/hi3d/hi3d_cpu_test.cpp gufo3d_hi3d
 gufo3d_test(gufo3d_hi3d_dump_test tests/models/hi3d/hi3d_dump_test.cpp gufo3d_hi3d_cpu)
 gufo3d_test(gufo3d_hunyuan3d_cpu_test tests/models/hunyuan3d/hunyuan3d_cpu_test.cpp gufo3d_hunyuan3d_cpu)
 gufo3d_test(gufo3d_hunyuan3d_dump_test tests/models/hunyuan3d/hunyuan3d_dump_test.cpp gufo3d_hunyuan3d_cpu)
+gufo3d_test(gufo3d_hunyuan3d_mv_cpu_test tests/models/hunyuan3d_mv/hunyuan3d_mv_cpu_test.cpp gufo3d_hunyuan3d_mv_cpu)
+if(TARGET gufo3d_hunyuan3d_mv_cpu_test)
+  target_compile_definitions(gufo3d_hunyuan3d_mv_cpu_test PRIVATE
+    HY3DMV_TEST_DATA="${GUFO_EXTENSION_BUILD_ROOT}/tests/models/hunyuan3d_mv/data")
+endif()
 gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu_test.cpp gufo3d_direct3d_v3_cpu)
 gufo3d_test(gufo3d_unirig_cpu_test tests/models/unirig/unirig_cpu_test.cpp gufo3d_unirig_cpu)
 
@@ -366,6 +386,12 @@ gufo3d_hip_model(gufo3d_hunyuan3d
   DEFINE GUFO_HUNYUAN3D_HIP GUFO_TRIPOSG_HIP
   SOURCES src/models/hunyuan3d/pipeline.cpp src/models/hunyuan3d/runner.cpp
   LINK_LIBRARIES gufo3d_hunyuan3d_cpu gufo3d_triposg gufo_ext_runtime gufo_ext_hip hip::host)
+gufo3d_hip_model(gufo3d_hunyuan3d_mv
+  DEFINE GUFO_HUNYUAN3D_MV_HIP GUFO_TRIPOSG_HIP
+  SOURCES src/models/hunyuan3d_mv/pipeline.cpp src/models/hunyuan3d_mv/runner.cpp
+  HIP_SOURCES src/models/hunyuan3d_mv/networks.hip
+  LINK_LIBRARIES gufo3d_hunyuan3d_mv_cpu gufo3d_hunyuan3d_cpu gufo3d_triposg gufo3d_qi_hip gufo_ext_runtime gufo_ext_hip hip::host
+  HIP_OPTIONS -O3 -ffp-contract=off)
 
 # object_generation providers (Gufo's experimental 3D capability, `gufo serve object-generation`,
 # POST /v1/3d/generations). gufo3d_provider is the registration target: probes, request checks,
@@ -386,7 +412,7 @@ gufo3d_public_root(gufo3d_provider)
 gufo_extension_target(
   NAME gufo3d_provider_hip
   SOURCES src/provider/provider_hip.cpp
-  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hi3d gufo3d_direct3d_v3
+  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hunyuan3d_mv gufo3d_hi3d gufo3d_direct3d_v3
                  gufo3d_unirig gufo3d_hy3dpaint gufo_ext_runtime gufo_ext_hip hip::host
 )
 if(TARGET gufo3d_provider_hip)
@@ -401,6 +427,7 @@ gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_prov
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"
              "gufo3d_hunyuan3d_gpu_test;tests/models/hunyuan3d/hunyuan3d_gpu_test.cpp;gufo3d_hunyuan3d"
+             "gufo3d_hunyuan3d_mv_gpu_test;tests/models/hunyuan3d_mv/hunyuan3d_mv_gpu_test.cpp;gufo3d_hunyuan3d_mv"
              "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3"
              "gufo3d_unirig_gpu_test;tests/models/unirig/unirig_gpu_test.cpp;gufo3d_unirig"
              "gufo3d_hy3dpaint_gpu_test;tests/models/hy3dpaint/hy3dpaint_gpu_test.cpp;gufo3d_hy3dpaint")
@@ -417,6 +444,11 @@ foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi
     endif()
   endif()
 endforeach()
+
+if(TARGET gufo3d_hunyuan3d_mv_gpu_test)
+  target_compile_definitions(gufo3d_hunyuan3d_mv_gpu_test PRIVATE
+    HY3DMV_TEST_DATA="${GUFO_EXTENSION_BUILD_ROOT}/tests/models/hunyuan3d_mv/data")
+endif()
 
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/NOTICE"
   DESTINATION share/licenses/gufo/extensions/gufo3d)
