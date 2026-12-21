@@ -564,10 +564,17 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
     go.generator = "gufo trellis2";
     go.mesh_name = "trellis2";
     std::vector<std::uint8_t> base_png, mr_png;
+    std::vector<MeshVertex> export_normals;
     if (textured) {
         base_png = encode_png_rgba(baked.base_color.data(), baked.size, baked.size);
         mr_png = encode_png_rgb(baked.metallic_roughness.data(), baked.size, baked.size);
         go.texcoords = &uvm.uv;
+        // normals across the UV seams (else every chart border is a crease); hard edges above
+        // GUFO_TRELLIS2_NORMAL_CREASE degrees (default 60, 180 = fully smooth like the original)
+        float crease = 60.f;
+        if (const char* c = std::getenv("GUFO_TRELLIS2_NORMAL_CREASE")) crease = static_cast<float>(std::atof(c));
+        export_normals = vertex_normals_welded(mesh, uvm.source, crease);
+        go.normals = &export_normals;
         go.base_color_png = &base_png;
         go.metallic_roughness_png = &mr_png;
     } else if (!colours.empty()) {
