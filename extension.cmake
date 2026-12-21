@@ -62,6 +62,7 @@ gufo_extension_target(
     src/core/image/alpha_islands.cpp
     src/models/triposg/marching_cubes.cpp
     src/models/triposg/marching_cubes_lewiner.cpp
+    src/models/triposg/dual_marching_cubes.cpp
   LINK_LIBRARIES
     gufo_ext_runtime
     Threads::Threads
@@ -81,6 +82,7 @@ gufo_extension_target(
     src/models/triposg/vae_cpu.cpp
     src/models/triposg/mesh_preview.cpp
     src/models/triposg/sdf_grid.cpp
+    src/models/triposg/sdf_refine.cpp
     src/models/triposg/mesh_decimate.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print
@@ -187,7 +189,7 @@ endfunction()
 
 gufo3d_test(gufo3d_mesh_print_ready_test tests/core/mesh_print_ready_test.cpp gufo3d_mesh_print)
 gufo3d_test(gufo3d_alpha_islands_test tests/core/alpha_islands_test.cpp gufo3d_mesh_print)
-foreach(name marching_cubes glb_writer preprocess dinov2_cpu dit_cpu vae_cpu sdf_grid)
+foreach(name marching_cubes glb_writer preprocess dinov2_cpu dit_cpu vae_cpu sdf_grid thin_sheet)
   gufo3d_test(gufo3d_triposg_${name}_test tests/models/triposg/${name}_test.cpp gufo3d_triposg_cpu)
 endforeach()
 foreach(name sparse_conv scheduler flow_sampler cascade model_description dinov3_cpu dit_cpu ss_dec_cpu

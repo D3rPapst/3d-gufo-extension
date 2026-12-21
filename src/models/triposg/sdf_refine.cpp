@@ -1,0 +1,433 @@
+// TripoSG: flash grid and blockwise band refinement (see sdf_refine.hpp).
+// AI-assisted (Claude Code), 2026-12-21.
+#include "sdf_refine.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+
+#include "src/models/triposg/dual_marching_cubes.hpp"
+
+namespace gufo::triposg {
+namespace {
+
+constexpr float kSentinel = -10000.f;  // the original's "not queried" value on intermediate levels
+
+inline std::size_t idx3(std::size_t n, std::size_t x, std::size_t y, std::size_t z) { return (x * n + y) * n + z; }
+
+inline float coord(float b, std::size_t n, std::size_t i) { return -b + 2 * b * static_cast<float>(i) / static_cast<float>(n - 1); }
+
+int sign_of(float v) { return v > 0.f ? 1 : v < 0.f ? -1 : 0; }
+
+// extract_near_surface_volume_fn (mc_level 0) + |v| < near: invalid points (sentinel) are never
+// marked, invalid neighbours count as the point itself, the border replicates.
+std::vector<std::uint8_t> flash_near(const std::vector<float>& g, std::size_t n, float near) {
+    std::vector<std::uint8_t> m(g.size(), 0);
+    for (std::size_t x = 0; x < n; ++x)
+        for (std::size_t y = 0; y < n; ++y)
+            for (std::size_t z = 0; z < n; ++z) {
+                const float v = g[idx3(n, x, y, z)];
+                if (!(v > -9000.f)) continue;
+                if (std::fabs(v) < near) { m[idx3(n, x, y, z)] = 1; continue; }
+                const int s = sign_of(v);
+                const std::size_t c[3] = {x, y, z};
+                bool differs = false;
+                for (int a = 0; a < 3 && !differs; ++a)
+                    for (int d = -1; d <= 1 && !differs; d += 2) {
+                        std::size_t q[3] = {c[0], c[1], c[2]};
+                        if (d < 0 && q[a] == 0) continue;
+                        if (d > 0 && q[a] + 1 >= n) continue;
+                        q[a] = d < 0 ? q[a] - 1 : q[a] + 1;
+                        float w = g[idx3(n, q[0], q[1], q[2])];
+                        if (!(w > -9000.f)) w = v;
+                        if (sign_of(w) != s) differs = true;
+                    }
+                if (differs) m[idx3(n, x, y, z)] = 1;
+            }
+    return m;
+}
+
+bool query_points(const SdfQuery& query, std::vector<float>& points, std::vector<float>* values, std::size_t chunk,
+                  std::string* error) {
+    values->clear();
+    const std::size_t total = points.size() / 3;
+    std::vector<float> part;
+    for (std::size_t s = 0; s < total; s += chunk) {
+        const std::size_t e = std::min(total, s + chunk);
+        if (!query(points.data() + 3 * s, static_cast<int>(e - s), &part, error)) return false;
+        values->insert(values->end(), part.begin(), part.end());
+    }
+    return true;
+}
+
+}  // namespace
+
+void dilate_box(std::vector<std::uint8_t>* mask, std::size_t n, int r) {
+    if (r <= 0 || n == 0) return;
+    std::vector<std::uint8_t>& m = *mask;
+    std::vector<std::uint8_t> line(n), out(n);
+    const std::size_t R = static_cast<std::size_t>(r);
+    for (int axis = 0; axis < 3; ++axis) {
+        for (std::size_t a = 0; a < n; ++a)
+            for (std::size_t b = 0; b < n; ++b) {
+                auto at = [&](std::size_t i) -> std::uint8_t& {
+                    return axis == 0 ? m[idx3(n, i, a, b)] : axis == 1 ? m[idx3(n, a, i, b)] : m[idx3(n, a, b, i)];
+                };
+                bool any = false;
+                for (std::size_t i = 0; i < n; ++i) { line[i] = at(i); any |= line[i] != 0; }
+                if (!any) continue;
+                // Distance to the last set entry from the left and the next from the right.
+                std::size_t last = static_cast<std::size_t>(-1);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (line[i]) last = i;
+                    out[i] = (last != static_cast<std::size_t>(-1) && i - last <= R) ? 1 : 0;
+                }
+                std::size_t next = static_cast<std::size_t>(-1);
+                for (std::size_t i = n; i-- > 0;) {
+                    if (line[i]) next = i;
+                    if (next != static_cast<std::size_t>(-1) && next - i <= R) out[i] = 1;
+                }
+                for (std::size_t i = 0; i < n; ++i) at(i) = out[i];
+            }
+    }
+}
+
+bool extract_flash_grid(const SdfQuery& query, const FlashGridOptions& o, SdfGridResult* out, std::string* error) {
+    if (o.points.empty() || o.points[0] < 2) {
+        if (error) *error = "flash grid: no levels";
+        return false;
+    }
+    for (std::size_t i = 1; i < o.points.size(); ++i)
+        if (o.points[i] != 2 * (o.points[i - 1] - 1) + 1) {
+            if (error) *error = "flash grid: each level must have 2 * (n - 1) + 1 points";
+            return false;
+        }
+    const float b = o.bounds;
+    out->queried_per_level.assign(o.points.size(), 0);
+    // Level 0: dense.
+    std::size_t nc = static_cast<std::size_t>(o.points[0]);
+    std::vector<float> grid(nc * nc * nc), points, values;
+    points.reserve(grid.size() * 3);
+    for (std::size_t x = 0; x < nc; ++x)
+        for (std::size_t y = 0; y < nc; ++y)
+            for (std::size_t z = 0; z < nc; ++z) {
+                points.push_back(coord(b, nc, x));
+                points.push_back(coord(b, nc, y));
+                points.push_back(coord(b, nc, z));
+            }
+    if (!query_points(query, points, &values, o.chunk, error)) return false;
+    std::copy(values.begin(), values.end(), grid.begin());
+    out->queried_per_level[0] = grid.size();
+    if (o.progress_points) o.progress_points(0, grid.size(), grid.size());
+
+    for (std::size_t level = 1; level < o.points.size(); ++level) {
+        const bool last = level + 1 == o.points.size();
+        const std::size_t nf = static_cast<std::size_t>(o.points[level]);
+        std::vector<std::uint8_t> near = flash_near(grid, nc, o.near);
+        if (!last) dilate_box(&near, nc, 2);  // two 3^3 dilations on the coarse level
+        std::vector<std::uint8_t> mark(nf * nf * nf, 0);
+        for (std::size_t x = 0; x < nc; ++x)
+            for (std::size_t y = 0; y < nc; ++y)
+                for (std::size_t z = 0; z < nc; ++z)
+                    if (near[idx3(nc, x, y, z)]) mark[idx3(nf, 2 * x, 2 * y, 2 * z)] = 1;
+        std::vector<std::uint8_t>().swap(near);
+        dilate_box(&mark, nf, last ? 2 : 1);
+        std::vector<float>().swap(grid);
+        std::vector<std::uint16_t> half;
+        if (last) half.assign(nf * nf * nf, kHalfNaN);
+        else grid.assign(nf * nf * nf, kSentinel);
+        std::size_t total = 0;
+        for (std::uint8_t v : mark) total += v;
+        // Query in slabs of x so the point list stays small.
+        std::size_t done = 0;
+        std::vector<std::size_t> where;
+        auto flush = [&]() -> bool {
+            if (where.empty()) return true;
+            if (!query_points(query, points, &values, o.chunk, error)) return false;
+            for (std::size_t i = 0; i < where.size(); ++i) {
+                if (last) half[where[i]] = ScalarGrid::float_to_half(values[i]);
+                else grid[where[i]] = values[i];
+            }
+            done += where.size();
+            if (o.progress_points) o.progress_points(static_cast<int>(level), done, total);
+            points.clear();
+            where.clear();
+            return true;
+        };
+        points.clear();
+        for (std::size_t x = 0; x < nf; ++x)
+            for (std::size_t y = 0; y < nf; ++y)
+                for (std::size_t z = 0; z < nf; ++z) {
+                    const std::size_t i = idx3(nf, x, y, z);
+                    if (!mark[i]) continue;
+                    points.push_back(coord(b, nf, x));
+                    points.push_back(coord(b, nf, y));
+                    points.push_back(coord(b, nf, z));
+                    where.push_back(i);
+                    if (where.size() >= o.chunk * 4 && !flush()) return false;
+                }
+        if (!flush()) return false;
+        out->queried_per_level[level] = done;
+        nc = nf;
+        if (last) out->half.swap(half);
+    }
+    if (o.points.size() == 1) {
+        out->half.resize(grid.size());
+        for (std::size_t i = 0; i < grid.size(); ++i) out->half[i] = ScalarGrid::float_to_half(grid[i]);
+    }
+    out->n = static_cast<int>(nc);
+    return true;
+}
+
+namespace {
+
+struct PendingBlock {
+    long c0[3], c1[3];      // coarse cells [c0, c1)
+    long lo[3], size[3];    // fine lattice region
+    std::vector<std::uint32_t> exact;  // local indices of queried points
+    std::size_t offset = 0; // into the batch values
+};
+
+// Weld key of a block-seam vertex given in fine index coordinates: two integral coordinates and
+// the edge axis, or a lattice point (axis 3).
+bool seam_key(const MeshVertex& v, std::uint64_t* key) {
+    const float c[3] = {v.x, v.y, v.z};
+    int axis = 3, non_int = 0;
+    std::uint64_t k[3];
+    for (int a = 0; a < 3; ++a) {
+        const float f = std::floor(c[a]);
+        if (f != c[a]) { axis = a; ++non_int; }
+        k[a] = static_cast<std::uint64_t>(f);
+    }
+    if (non_int > 1) return false;
+    *key = (k[0] << 44) | (k[1] << 24) | (k[2] << 4) | static_cast<std::uint64_t>(axis);
+    return true;
+}
+
+}  // namespace
+
+bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, int nc_in, const RefineOptions& o, Mesh* out,
+                           RefineStats* stats, std::string* error) {
+    RefineStats st;
+    const std::size_t nc = static_cast<std::size_t>(nc_in);
+    if (nc < 2 || (!o.dense && coarse == nullptr)) {
+        if (error) *error = "refine: no coarse grid";
+        return false;
+    }
+    const std::size_t m = nc - 1;           // coarse cells per axis
+    const std::size_t nf = 2 * m + 1;       // fine points per axis
+    st.fine_points = nf;
+    const float b = o.bounds;
+    auto cval = [&](std::size_t x, std::size_t y, std::size_t z) { return ScalarGrid::half_to_float(coarse[idx3(nc, x, y, z)]); };
+
+    // Band cells on the coarse grid (as extract_sdf_grid): a near corner or a sign change,
+    // dilated by o.dilate cells.
+    std::vector<std::uint8_t> band;
+    if (!o.dense) {
+        std::vector<std::uint8_t> nearp(nc * nc * nc);
+        for (std::size_t i = 0; i < nearp.size(); ++i)
+            nearp[i] = sdf_near_surface(ScalarGrid::half_to_float(coarse[i]), o.band_test, o.band) ? 1 : 0;
+        band.assign(m * m * m, 0);
+        for (std::size_t x = 0; x < m; ++x)
+            for (std::size_t y = 0; y < m; ++y)
+                for (std::size_t z = 0; z < m; ++z) {
+                    bool pos = false, neg = false, nr = false;
+                    for (int c = 0; c < 8; ++c) {
+                        const std::size_t i = idx3(nc, x + (c & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1));
+                        const float v = ScalarGrid::half_to_float(coarse[i]);
+                        pos |= v > 0.f;
+                        neg |= v <= 0.f;
+                        nr |= nearp[i] != 0;
+                    }
+                    if ((pos && neg) || nr) band[idx3(m, x, y, z)] = 1;
+                }
+        std::vector<std::uint8_t>().swap(nearp);
+        dilate_box(&band, m, o.dilate);
+        for (std::uint8_t v : band) st.band_cells += v;
+    }
+    auto band_cell = [&](long x, long y, long z) -> bool {
+        if (o.dense) return true;
+        if (x < 0 || y < 0 || z < 0 || x >= static_cast<long>(m) || y >= static_cast<long>(m) || z >= static_cast<long>(m)) return false;
+        return band[idx3(m, static_cast<std::size_t>(x), static_cast<std::size_t>(y), static_cast<std::size_t>(z))] != 0;
+    };
+    // A fine point is queried if any coarse cell containing it is a band cell.
+    auto exact_point = [&](long fx, long fy, long fz) -> bool {
+        if (o.dense) return true;
+        const long f[3] = {fx, fy, fz};
+        long cl[3][2];
+        int cn[3];
+        for (int a = 0; a < 3; ++a) {
+            if (f[a] % 2 == 0) { cl[a][0] = f[a] / 2 - 1; cl[a][1] = f[a] / 2; cn[a] = 2; }
+            else { cl[a][0] = (f[a] - 1) / 2; cn[a] = 1; }
+        }
+        for (int i = 0; i < cn[0]; ++i)
+            for (int j = 0; j < cn[1]; ++j)
+                for (int k = 0; k < cn[2]; ++k)
+                    if (band_cell(cl[0][i], cl[1][j], cl[2][k])) return true;
+        return false;
+    };
+    auto interp = [&](long fx, long fy, long fz) -> float {
+        const std::size_t x0 = static_cast<std::size_t>(fx / 2), x1 = static_cast<std::size_t>((fx + 1) / 2);
+        const std::size_t y0 = static_cast<std::size_t>(fy / 2), y1 = static_cast<std::size_t>((fy + 1) / 2);
+        const std::size_t z0 = static_cast<std::size_t>(fz / 2), z1 = static_cast<std::size_t>((fz + 1) / 2);
+        return 0.125f * (cval(x0, y0, z0) + cval(x1, y0, z0) + cval(x0, y1, z0) + cval(x1, y1, z0) + cval(x0, y0, z1) +
+                         cval(x1, y0, z1) + cval(x0, y1, z1) + cval(x1, y1, z1));
+    };
+
+    const bool dmc = o.method == SurfaceMethod::dmc;
+    const long nfl = static_cast<long>(nf);
+    const float fmin[3] = {-b, -b, -b}, fmax[3] = {b, b, b};
+    const long npts[3] = {nfl, nfl, nfl};
+    DmcOptions dopt;
+    dopt.iso_level = o.iso_level;
+    dopt.inside_positive = o.inside_positive;
+    DmcBuilder builder(dopt, npts, fmin, fmax);
+    Mesh mc_mesh;  // fine index coordinates until the end
+    std::unordered_map<std::uint64_t, std::uint32_t> seam;
+    MarchingCubesOptions mo;
+    mo.iso_level = o.iso_level;
+    mo.inside_positive = o.inside_positive;
+    mo.method = o.method == SurfaceMethod::mc_classic ? MarchingCubesMethod::classic
+              : o.method == SurfaceMethod::mc_join    ? MarchingCubesMethod::classic_join_inside
+                                                      : MarchingCubesMethod::lewiner;
+
+    const long B = std::max(1, o.block_cells);
+    const long nb = (static_cast<long>(m) + B - 1) / B;
+    st.blocks = static_cast<std::size_t>(nb * nb * nb);
+    std::vector<PendingBlock> pending;
+    std::vector<float> points, values, local;
+    std::size_t blocks_done = 0;
+
+    auto mesh_block = [&](const PendingBlock& pb) {
+        const std::size_t count = static_cast<std::size_t>(pb.size[0] * pb.size[1] * pb.size[2]);
+        local.assign(count, 0.f);
+        std::vector<std::uint8_t> is_exact(count, 0);
+        for (std::size_t i = 0; i < pb.exact.size(); ++i) {
+            local[pb.exact[i]] = values[pb.offset + i];
+            is_exact[pb.exact[i]] = 1;
+        }
+        for (long x = 0; x < pb.size[0]; ++x)
+            for (long y = 0; y < pb.size[1]; ++y)
+                for (long z = 0; z < pb.size[2]; ++z) {
+                    const std::size_t i = (static_cast<std::size_t>(x) * static_cast<std::size_t>(pb.size[1]) + static_cast<std::size_t>(y)) *
+                                              static_cast<std::size_t>(pb.size[2]) + static_cast<std::size_t>(z);
+                    if (!is_exact[i]) local[i] = interp(pb.lo[0] + x, pb.lo[1] + y, pb.lo[2] + z);
+                }
+        if (dmc) {
+            DmcBlockView view;
+            view.values = local.data();
+            long elo[3], ehi[3];
+            for (int a = 0; a < 3; ++a) {
+                view.origin[a] = pb.lo[a];
+                view.size[a] = pb.size[a];
+                elo[a] = 2 * pb.c0[a];
+                ehi[a] = pb.c1[a] >= static_cast<long>(m) ? nfl : 2 * pb.c1[a];
+            }
+            builder.add_block(view, elo, ehi);
+        } else {
+            ScalarGrid g;
+            g.values = local.data();
+            g.nx = static_cast<std::size_t>(pb.size[0]);
+            g.ny = static_cast<std::size_t>(pb.size[1]);
+            g.nz = static_cast<std::size_t>(pb.size[2]);
+            for (int a = 0; a < 3; ++a) {
+                g.min[a] = static_cast<float>(pb.lo[a]);
+                g.max[a] = static_cast<float>(pb.lo[a] + pb.size[a] - 1);
+            }
+            Mesh part = marching_cubes(g, mo);
+            std::vector<std::uint32_t> remap(part.vertices.size());
+            for (std::size_t v = 0; v < part.vertices.size(); ++v) {
+                const MeshVertex& p = part.vertices[v];
+                const float c[3] = {p.x, p.y, p.z};
+                bool on_seam = false;
+                for (int a = 0; a < 3; ++a)
+                    on_seam |= c[a] == static_cast<float>(pb.lo[a]) || c[a] == static_cast<float>(pb.lo[a] + pb.size[a] - 1);
+                std::uint64_t key = 0;
+                if (on_seam && seam_key(p, &key)) {
+                    auto it = seam.find(key);
+                    if (it != seam.end()) { remap[v] = it->second; continue; }
+                    remap[v] = static_cast<std::uint32_t>(mc_mesh.vertices.size());
+                    seam.emplace(key, remap[v]);
+                } else {
+                    remap[v] = static_cast<std::uint32_t>(mc_mesh.vertices.size());
+                }
+                mc_mesh.vertices.push_back(p);
+            }
+            for (const auto& f : part.faces) {
+                const std::uint32_t a = remap[f[0]], c = remap[f[1]], d = remap[f[2]];
+                if (a == c || c == d || a == d) continue;
+                mc_mesh.faces.push_back({a, c, d});
+            }
+        }
+        ++st.blocks_meshed;
+    };
+    auto flush = [&]() -> bool {
+        if (pending.empty()) return true;
+        if (!points.empty() && !query_points(query, points, &values, 1u << 15, error)) return false;
+        st.queried += points.size() / 3;
+        for (const PendingBlock& pb : pending) mesh_block(pb);
+        blocks_done += pending.size();
+        if (o.progress) o.progress(blocks_done, st.blocks);
+        pending.clear();
+        points.clear();
+        return true;
+    };
+
+    std::size_t skipped_blocks = 0;
+    for (long bx = 0; bx < nb; ++bx)
+        for (long by = 0; by < nb; ++by)
+            for (long bz = 0; bz < nb; ++bz) {
+                PendingBlock pb;
+                const long bi[3] = {bx, by, bz};
+                for (int a = 0; a < 3; ++a) {
+                    pb.c0[a] = bi[a] * B;
+                    pb.c1[a] = std::min(static_cast<long>(m), pb.c0[a] + B);
+                }
+                bool any = o.dense;
+                for (long x = pb.c0[0] - 1; x <= pb.c1[0] && !any; ++x)
+                    for (long y = pb.c0[1] - 1; y <= pb.c1[1] && !any; ++y)
+                        for (long z = pb.c0[2] - 1; z <= pb.c1[2] && !any; ++z) any = band_cell(x, y, z);
+                if (!any) {
+                    ++skipped_blocks;
+                    continue;
+                }
+                for (int a = 0; a < 3; ++a) {
+                    pb.lo[a] = dmc ? std::max(0L, 2 * pb.c0[a] - 1) : 2 * pb.c0[a];
+                    const long hi = std::min(nfl - 1, 2 * pb.c1[a]);
+                    pb.size[a] = hi - pb.lo[a] + 1;
+                }
+                pb.offset = points.size() / 3;
+                for (long x = 0; x < pb.size[0]; ++x)
+                    for (long y = 0; y < pb.size[1]; ++y)
+                        for (long z = 0; z < pb.size[2]; ++z) {
+                            const long fx = pb.lo[0] + x, fy = pb.lo[1] + y, fz = pb.lo[2] + z;
+                            if (!exact_point(fx, fy, fz)) continue;
+                            pb.exact.push_back(static_cast<std::uint32_t>((x * pb.size[1] + y) * pb.size[2] + z));
+                            points.push_back(coord(b, nf, static_cast<std::size_t>(fx)));
+                            points.push_back(coord(b, nf, static_cast<std::size_t>(fy)));
+                            points.push_back(coord(b, nf, static_cast<std::size_t>(fz)));
+                        }
+                pending.push_back(std::move(pb));
+                if (points.size() / 3 >= o.batch_points && !flush()) return false;
+            }
+    if (!flush()) return false;
+    blocks_done += skipped_blocks;
+    if (o.progress) o.progress(st.blocks, st.blocks);
+
+    if (dmc) {
+        st.skipped_quads = builder.skipped_quads();
+        *out = builder.take();
+    } else {
+        const float s = 2 * b / static_cast<float>(nf - 1);
+        for (auto& v : mc_mesh.vertices) {
+            v.x = -b + v.x * s;
+            v.y = -b + v.y * s;
+            v.z = -b + v.z * s;
+        }
+        *out = std::move(mc_mesh);
+    }
+    if (stats) *stats = st;
+    return true;
+}
+
+}  // namespace gufo::triposg

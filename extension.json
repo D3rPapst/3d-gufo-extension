@@ -84,6 +84,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_triposg_thin_sheet_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_trellis2_sparse_conv_test": {
       "requires": [
         "testing"
