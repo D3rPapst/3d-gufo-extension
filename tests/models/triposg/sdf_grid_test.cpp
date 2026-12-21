@@ -3,8 +3,11 @@
 // grid near the surface and queries far fewer points; a thin plate that a coarse
 // grid misses appears after refinement), half round trip, and decimation of a sphere
 // (face target reached, mesh closed, volume kept within 2 %); the Hunyuan3D cascade (coarse
-// level halved) gives the same grid as the dense start on a saturated field.
-// AI-assisted (Claude Code), 2026-11-12.
+// level halved) gives the same grid as the dense start on a saturated field. TripoSG's band
+// test in FP16 sigmoid space (thresholds), a thin plate on a logit-like field that the old
+// |logit| < 1 band cuts short (the original's band matches the dense grid), and decimation
+// keeping the number of parts.
+// AI-assisted (Claude Code), 2026-11-12; band and parts tests 2026-12-21.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -37,6 +40,9 @@ tp::SdfQuery Analytic(float (*f)(float, float, float), std::size_t* calls) {
         return true;
     };
 }
+
+constexpr float kPlateK = 250.f;       // logits per unit distance (BandThinPlateTest): 16 per coarse voxel
+constexpr float kPlateHalf = 0.0126f;  // plate half thickness: 0.8 fine voxels at 128, 0.2 coarse at 32
 
 float Sphere(float x, float y, float z) { return 8.f * (std::sqrt(x * x + y * y + z * z) - 0.6f); }  // scaled SDF, negative inside
 float Plate(float x, float y, float z) {  // thin slab |y| < 0.004 (thinner than the 32-grid spacing 0.065)
@@ -176,12 +182,120 @@ void SaturatedCascadeTest() {
     Expect(lo[0] < -0.8f && hi[0] > 0.8f && lo[1] < -0.69f && hi[1] > 0.59f, "rod and plate are in the mesh");
 }
 
+// |sigmoid(v) * 2 - 1| < 1 in FP16 keeps about -9.01 < v < 8.32 (half rounding of v, of the
+// sigmoid and of 2s - 1, as torch on a half tensor).
+void NearSurfaceTest() {
+    const auto sig = tp::SdfBandTest::sigmoid_fp16;
+    for (float v : {0.f, 1.f, -1.f, 5.f, -5.f, 8.3f, -9.f, -9.01f})
+        Expect(tp::sdf_near_surface(v, sig, 1.f), "sigmoid band keeps " + std::to_string(v));
+    for (float v : {8.33f, 8.5f, 20.f, -9.02f, -9.5f, -30.f})
+        Expect(!tp::sdf_near_surface(v, sig, 1.f), "sigmoid band drops " + std::to_string(v));
+    const auto abs = tp::SdfBandTest::abs_value;
+    Expect(tp::sdf_near_surface(0.9f, abs, 1.f) && !tp::sdf_near_surface(1.1f, abs, 1.f) && !tp::sdf_near_surface(-0.99f, abs, 0.98f),
+           "abs band: |v| < band");
+}
+
+// Logit-like field (K * signed distance, negative inside): a sphere with a thin, slightly
+// tilted plate through it, the plate thinner than the coarse spacing and between two coarse
+// lattice planes. The coarse points next to the plate have no sign change and |v| > 1, so the
+// old band (|v| < 1, dilate 1) follows the plate only a little way out from the sphere and the
+// plate ends early (measured 21.12.2026: 39908 faces against 43916 dense); the original's band
+// (sigmoid in FP16, dilate 2) gives exactly the dense grid's inside/outside.
+float ThinPlate(float x, float y, float z) {
+    const float sphere = std::sqrt(x * x + y * y + z * z) - 0.3f;
+    const float nx = 0.03f, ny = 1.f, nz = 0.02f, nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+    const float slab = std::fabs((x * nx + y * ny + z * nz) / nl) - kPlateHalf;
+    const float disc = std::sqrt(x * x + y * y + z * z) - 0.8f;
+    return kPlateK * std::min(sphere, std::max(slab, disc));
+}
+
+void BandThinPlateTest() {
+    auto run = [](int variant, std::size_t* queries, std::size_t* faces) {
+        tp::SdfGridOptions o;
+        o.levels = {32, 64, 128};
+        o.bounds = 1.f;
+        o.chunk = 1 << 16;
+        if (variant == 0) { o.band_test = tp::SdfBandTest::abs_value; o.band = 1.f; o.dilate = 1; }
+        else if (variant == 1) { o.band_test = tp::SdfBandTest::sigmoid_fp16; o.dilate = 2; }
+        else o.levels = {128};
+        std::size_t calls = 0;
+        tp::SdfGridResult r;
+        std::string error;
+        Expect(tp::extract_sdf_grid(Analytic(ThinPlate, &calls), o, &r, &error), "thin plate extract " + error);
+        *queries = calls;
+        tp::ScalarGrid g;
+        g.half_values = r.half.data();
+        g.nx = g.ny = g.nz = 128;
+        tp::MarchingCubesOptions mo;
+        mo.inside_positive = false;
+        mo.method = tp::MarchingCubesMethod::lewiner;
+        const tp::Mesh mesh = tp::marching_cubes(g, mo);
+        Expect(tp::count_open_edges(mesh) == 0 && tp::component_sizes(mesh).size() == 1, "thin plate mesh closed, one part");
+        *faces = mesh.faces.size();
+        return r.half;
+    };
+    std::size_t q_old = 0, q_new = 0, q_dense = 0, f_old = 0, f_new = 0, f_dense = 0;
+    const auto g_old = run(0, &q_old, &f_old), g_new = run(1, &q_new, &f_new), g_dense = run(2, &q_dense, &f_dense);
+    std::size_t sign_new = 0, sign_old = 0;
+    for (std::size_t i = 0; i < g_dense.size(); ++i) {
+        const bool inside = tp::ScalarGrid::half_to_float(g_dense[i]) < 0.f;
+        sign_new += (tp::ScalarGrid::half_to_float(g_new[i]) < 0.f) != inside;
+        sign_old += (tp::ScalarGrid::half_to_float(g_old[i]) < 0.f) != inside;
+    }
+    std::cout << "thin plate faces: old band " << f_old << " (" << q_old << " queries, " << sign_old << " points flipped), original band "
+              << f_new << " (" << q_new << ", " << sign_new << "), dense " << f_dense << " (" << q_dense << ")\n";
+    Expect(sign_new == 0 && f_new == f_dense, "thin plate: original band = dense (" + std::to_string(sign_new) + " points differ)");
+    Expect(f_old * 100 < f_dense * 95 && sign_old > 0, "thin plate: old band cuts the plate short (" + std::to_string(f_old) + " faces)");
+    Expect(q_new < q_dense / 4, "thin plate: band queries stay below a quarter of the dense grid");
+}
+
+// A sphere, five small spheres (down to 1.5 voxels radius) and a thin ring: seven parts.
+float Parts(float x, float y, float z) {
+    float d = std::sqrt(x * x + y * y + z * z) - 0.4f;
+    const float c[5][4] = {{0.7f, 0.f, 0.f, 0.12f}, {-0.7f, 0.1f, 0.f, 0.08f}, {0.f, 0.7f, 0.2f, 0.05f}, {0.f, -0.7f, 0.f, 0.035f}, {0.5f, 0.5f, 0.5f, 0.03f}};
+    for (const auto& s : c) d = std::min(d, std::sqrt((x - s[0]) * (x - s[0]) + (y - s[1]) * (y - s[1]) + (z - s[2]) * (z - s[2])) - s[3]);
+    const float rr = std::sqrt(x * x + z * z) - 0.6f;
+    return std::min(d, std::sqrt(rr * rr + (y + 0.55f) * (y + 0.55f)) - 0.025f);
+}
+
+// Decimation (edge collapse with the link condition) neither splits, merges nor drops parts.
+void DecimateKeepsPartsTest() {
+    std::size_t calls = 0;
+    tp::SdfGridOptions o;
+    o.levels = {96};
+    o.bounds = 1.f;
+    tp::SdfGridResult r;
+    std::string error;
+    Expect(tp::extract_sdf_grid(Analytic(Parts, &calls), o, &r, &error), "parts field extract");
+    tp::ScalarGrid g;
+    g.half_values = r.half.data();
+    g.nx = g.ny = g.nz = 96;
+    tp::MarchingCubesOptions mo;
+    mo.inside_positive = false;
+    mo.method = tp::MarchingCubesMethod::lewiner;
+    const tp::Mesh mesh = tp::marching_cubes(g, mo);
+    const auto before = tp::component_sizes(mesh);
+    Expect(before.size() == 7, "parts field: 7 parts before decimation (" + std::to_string(before.size()) + ")");
+    for (std::size_t div : {3, 10, 40}) {
+        tp::DecimateOptions d;
+        d.target_faces = mesh.faces.size() / div;
+        const tp::Mesh small = tp::decimate(mesh, d);
+        const auto after = tp::component_sizes(small);
+        Expect(after.size() == before.size(), "decimate 1/" + std::to_string(div) + ": parts " + std::to_string(before.size()) + " -> " +
+                                                   std::to_string(after.size()));
+        Expect(tp::count_open_edges(small) == 0, "decimate 1/" + std::to_string(div) + ": closed");
+    }
+}
+
 }  // namespace
 int main() {
     HalfTest();
     SphereTest();
     PlateTest();
     SaturatedCascadeTest();
+    NearSurfaceTest();
+    BandThinPlateTest();
+    DecimateKeepsPartsTest();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

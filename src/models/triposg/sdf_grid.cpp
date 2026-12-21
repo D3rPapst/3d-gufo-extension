@@ -54,7 +54,19 @@ inline float interpolate(const std::vector<float>& coarse, std::size_t nc, std::
     return c0 * (1 - tz) + c1 * tz;
 }
 
+inline float round_half(float v) { return ScalarGrid::half_to_float(ScalarGrid::float_to_half(v)); }
+
 }  // namespace
+
+bool sdf_near_surface(float value, SdfBandTest test, float band) {
+    if (test == SdfBandTest::abs_value) return std::fabs(value) < band;
+    // torch: sigmoid on a half tensor computes in float and rounds to half; `* 2` is exact in
+    // half, `- 1` rounds to half again.
+    const float v = round_half(value);
+    const float s = round_half(1.f / (1.f + std::exp(-v)));
+    const float core = round_half(2.f * s - 1.f);
+    return std::fabs(core) < 1.f;
+}
 
 bool extract_sdf_grid(const SdfQuery& query, const SdfGridOptions& o, SdfGridResult* out, std::string* error) {
     if (o.levels.empty()) {
@@ -73,19 +85,26 @@ bool extract_sdf_grid(const SdfQuery& query, const SdfGridOptions& o, SdfGridRes
 
     for (std::size_t level = 1; level < o.levels.size(); ++level) {
         const std::size_t n = static_cast<std::size_t>(o.levels[level]);
-        // 1. Band voxels on the coarse grid: any corner |v| < band or a sign change.
+        // 1. Band voxels on the coarse grid: any corner near the surface (o.band_test) or a sign
+        // change. The original marks near points (not voxels) and has no sign-change test; a voxel
+        // with a near corner covers those points and the sign change catches surfaces between
+        // saturated values.
+        std::vector<std::uint8_t> near_point(grid.size());
+        for (std::size_t i = 0; i < grid.size(); ++i) near_point[i] = sdf_near_surface(grid[i], o.band_test, o.band) ? 1 : 0;
         std::vector<std::uint8_t> band((nc - 1) * (nc - 1) * (nc - 1), 0);
         for (std::size_t x = 0; x + 1 < nc; ++x)
             for (std::size_t y = 0; y + 1 < nc; ++y)
                 for (std::size_t z = 0; z + 1 < nc; ++z) {
                     bool pos = false, neg = false, near = false;
                     for (int c = 0; c < 8; ++c) {
-                        const float v = grid[idx(nc, x + ((c >> 0) & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1))];
-                        pos |= v > 0.f; neg |= v <= 0.f; near |= std::fabs(v) < o.band;
+                        const std::size_t i = idx(nc, x + ((c >> 0) & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1));
+                        const float v = grid[i];
+                        pos |= v > 0.f; neg |= v <= 0.f; near |= near_point[i] != 0;
                     }
                     if ((pos && neg) || near) band[(x * (nc - 1) + y) * (nc - 1) + z] = 1;
                 }
-        // 2. Dilate by `dilate` voxels.
+        std::vector<std::uint8_t>().swap(near_point);
+        // 2. Dilate by `dilate` voxels (TripoSG's original: max_pool3d with kernel 5 = 2 voxels).
         for (int d = 0; d < o.dilate; ++d) {
             std::vector<std::uint8_t> grown = band;
             const std::size_t m = nc - 1;
