@@ -12,6 +12,7 @@
 #include "src/models/direct3d_v3/runner.hpp"
 #include "src/models/hi3d/runner.hpp"
 #include "src/models/hunyuan3d/runner.hpp"
+#include "src/models/hunyuan3d_mv/runner.hpp"
 #include "src/models/hy3dpaint/runner.hpp"
 #include "src/models/trellis2/runner.hpp"
 #include "src/models/triposg/runner.hpp"
@@ -45,6 +46,11 @@ Runner CreateTrellis2(const experimental::ObjectGenerationRunnerOptions& options
 Runner CreateHunyuan3d(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
   return g::CreateObjectRunner(g::Model::kHunyuan3d,
                                gufo::hunyuan3d::CreateObjektRunner(PathOf(options.model_root), error));
+}
+
+Runner CreateHunyuan3dMv(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
+  return g::CreateObjectRunner(g::Model::kHunyuan3dMv,
+                               gufo::hunyuan3d_mv::CreateObjektRunner(PathOf(options.model_root), error));
 }
 
 Runner CreateHi3d(const experimental::ObjectGenerationRunnerOptions& options, std::string* error) {
@@ -85,6 +91,14 @@ void gufo3d_hunyuan3d_provider_register(gufo::ext::Registry& registry) {
   registry.AddProvider(constants::kProvider_hunyuan3d);
   experimental::RegisterObjectGenerationProvider(
       {.id = "hunyuan3d", .probe = &g::ProbeHunyuan3d, .resolve = &g::ResolveHunyuan3d, .create = &CreateHunyuan3d});
+}
+
+void gufo3d_hunyuan3d_mv_provider_register(gufo::ext::Registry& registry) {
+  registry.AddProvider(constants::kProvider_hunyuan3d_mv);
+  experimental::RegisterObjectGenerationProvider({.id = "hunyuan3d_mv",
+                                                  .probe = &g::ProbeHunyuan3dMv,
+                                                  .resolve = &g::ResolveHunyuan3dMv,
+                                                  .create = &CreateHunyuan3dMv});
 }
 
 void gufo3d_hi3d_provider_register(gufo::ext::Registry& registry) {

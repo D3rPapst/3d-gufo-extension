@@ -26,14 +26,22 @@ namespace gufo::models::gufo3d {
 
 namespace experimental = gufo::ext::experimental;
 
-enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHi3d, kDirect3dV3, kUnirig, kHy3dPaint };
+enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHunyuan3dMv, kHi3d, kDirect3dV3, kUnirig, kHy3dPaint };
 
 /// Provider ID (manifest `providers[].id`) and public model ID of a model.
 [[nodiscard]] std::string_view ProviderId(Model model);
 [[nodiscard]] std::string_view PublicModelId(Model model);
 
-/// Most extra views a TRELLIS.2 request may carry in `gufo.view_2` .. `gufo.view_4`.
+/// Most extra views a TRELLIS.2 / Hunyuan3D-2mv request may carry in `gufo.view_2` .. `gufo.view_4`.
 inline constexpr int kMaxExtraViews = 3;
+
+/// Hunyuan3D-2mv views of a request: `image` is the view named by `gufo.image_view` (default
+/// front); `gufo.view_front` / `view_left` / `view_back` / `view_right` name further views;
+/// `gufo.view_2` .. `gufo.view_4` are the positional form (left, back, right - the reference's
+/// order front, left, back, right, and the field names TRELLIS.2 uses). A view given twice fails.
+/// Fills out->view_ids (index of `rgba`, then of each more_views entry) and out->more_views.
+[[nodiscard]] bool MapHunyuan3dMvViews(const ext::ParsedOptions& options, triposg::ObjektRequest* out,
+                                       std::string* field, std::string* error);
 
 /// Request fields and `gufo` options of a model. `resolutions` lists the accepted
 /// `gufo.resolution` values for the help text; the check itself asks the loaded runner.

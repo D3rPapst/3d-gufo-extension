@@ -333,7 +333,80 @@ void TestPaint() {
   Expect(!runner->ValidateRequest(none, &field, &error) && field == "image", "paint without image -> image");
 }
 
+// Hunyuan3D-2mv: `image` + named / positional views -> view ids; duplicates and bad tags fail.
+void TestHunyuan3dMv() {
+  Seen seen;
+  const auto mv = Make(g::Model::kHunyuan3dMv, &seen, 4);
+  const auto caps = g::CapabilitiesFor(g::Model::kHunyuan3dMv);
+  Expect(caps.guidance && caps.steps && HasOption(caps, "image_view") && HasOption(caps, "view_left") &&
+             HasOption(caps, "view_back") && HasOption(caps, "view_right") && HasOption(caps, "view_front") &&
+             HasOption(caps, "view_2") && HasOption(caps, "resolution") && !HasOption(caps, "multi_mode"),
+         "hunyuan3d_mv fields");
+  Expect(g::ProviderId(g::Model::kHunyuan3dMv) == "hunyuan3d_mv" && g::PublicModelId(g::Model::kHunyuan3dMv) == "hunyuan3d-2mv",
+         "hunyuan3d_mv ids");
+  const std::vector<std::uint8_t> pixels(8 * 6 * 4, 128);
+  const std::string png = Base64(gufo::core::EncodePngRgba(8, 6, pixels));
+  {  // image = front, named back + right
+    auto r = Request();
+    r.options.emplace("view_back", png);
+    r.options.emplace("view_right", png);
+    ObjektRequest m;
+    std::string field, error;
+    Expect(mv->MapRequest(r, &m, &field, &error), "mv map named: " + error);
+    Expect(m.view_ids == std::vector<int>({0, 2, 3}) && m.more_views.size() == 2, "mv named views -> ids 0, 2, 3");
+    Expect(m.steps == 12 && m.guidance == 5.f && m.resolution == 512, "mv defaults from the runner");
+  }
+  {  // positional view_2..4 = left, back, right
+    auto r = Request();
+    r.options.emplace("view_2", png);
+    r.options.emplace("view_4", png);
+    ObjektRequest m;
+    std::string field, error;
+    Expect(mv->MapRequest(r, &m, &field, &error), "mv map positional: " + error);
+    Expect(m.view_ids == std::vector<int>({0, 1, 3}), "mv view_2 / view_4 -> left, right");
+  }
+  {  // image shows the back; front given by name
+    auto r = Request();
+    r.options.emplace("image_view", std::string("back"));
+    r.options.emplace("view_front", png);
+    ObjektRequest m;
+    std::string field, error;
+    Expect(mv->MapRequest(r, &m, &field, &error), "mv map image_view: " + error);
+    Expect(m.view_ids == std::vector<int>({2, 0}), "mv image_view back + view_front");
+  }
+  {
+    auto r = Request();
+    r.options.emplace("view_2", png);
+    r.options.emplace("view_left", png);
+    Expect(Invalid(*mv, r) == "gufo.view_2", "mv left twice (view_left and view_2) fails");
+  }
+  {
+    auto r = Request();
+    r.options.emplace("view_front", png);
+    Expect(Invalid(*mv, r) == "gufo.view_front", "mv front twice (image and view_front) fails");
+  }
+  {
+    auto r = Request();
+    r.options.emplace("image_view", std::string("top"));
+    Expect(Invalid(*mv, r) == "gufo.image_view", "mv unknown image_view fails");
+  }
+  {
+    auto r = Request();
+    r.options.emplace("view_back", std::string("not base64 !"));
+    Expect(Invalid(*mv, r) == "gufo.view_back", "mv undecodable view fails");
+  }
+  {  // other models ignore the mv fields' view ids
+    Seen s2;
+    const auto trellis = Make(g::Model::kTrellis2, &s2, 4);
+    auto r = Request();
+    ObjektRequest m;
+    std::string field, error;
+    Expect(trellis->MapRequest(r, &m, &field, &error) && m.view_ids.empty(), "trellis2 leaves view_ids empty");
+  }
+}
+
 int main() {
+  TestHunyuan3dMv();
   TestPaint();
   TestCapabilities();
   TestDataUrl();

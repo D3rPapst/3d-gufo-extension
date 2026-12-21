@@ -5,6 +5,7 @@
 //
 //   triposg    one file, metadata gufo.triposg.format     (tools/triposg/convert_hf_to_gufo.py)
 //   hunyuan3d  one file, metadata gufo.hunyuan3d.format   (tools/hunyuan3d/convert_to_gufo.py)
+//   hunyuan3d_mv one file, metadata gufo.hunyuan3d_mv.format (tools/hunyuan3d_mv/convert_to_gufo.py)
 //   trellis2   a directory with trellis2-<part>.safetensors, metadata gufo.trellis2.format
 //   hi3d       the hi3d-official/Hi3Dv1.0 snapshot directory
 //   direct3d   the wushuang98/Direct3D-V3-1.1 snapshot directory (Direct3DV3Pipeline model_index.json)
@@ -21,6 +22,9 @@ namespace gufo::models::gufo3d {
 [[nodiscard]] bool ResolveTriposg(std::string_view model_root, std::string* error);
 [[nodiscard]] bool ProbeHunyuan3d(std::string_view model_root);
 [[nodiscard]] bool ResolveHunyuan3d(std::string_view model_root, std::string* error);
+/// Hunyuan3D-2mv (normal or turbo): one file, metadata gufo.hunyuan3d_mv.format (tools/hunyuan3d_mv/convert_to_gufo.py).
+[[nodiscard]] bool ProbeHunyuan3dMv(std::string_view model_root);
+[[nodiscard]] bool ResolveHunyuan3dMv(std::string_view model_root, std::string* error);
 [[nodiscard]] bool ProbeTrellis2(std::string_view model_root);
 [[nodiscard]] bool ResolveTrellis2(std::string_view model_root, std::string* error);
 [[nodiscard]] bool ProbeHi3d(std::string_view model_root);
