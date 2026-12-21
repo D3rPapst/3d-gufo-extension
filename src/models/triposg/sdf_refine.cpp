@@ -184,8 +184,8 @@ namespace {
 struct PendingBlock {
     long c0[3], c1[3];      // coarse cells [c0, c1)
     long lo[3], size[3];    // fine lattice region
-    std::vector<std::uint32_t> exact;  // local indices of queried points
-    std::size_t offset = 0; // into the batch values
+    std::vector<std::uint32_t> exact;  // local indices of exact (decoded) points
+    std::vector<std::int64_t> src;     // per exact point: >= 0 index into the batch query, < 0: -(i + 1) into the cached seam values
 };
 
 // Weld key of a block-seam vertex given in fine index coordinates: two integral coordinates and
@@ -308,15 +308,32 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     const long nb = (static_cast<long>(m) + B - 1) / B;
     st.blocks = static_cast<std::size_t>(nb * nb * nb);
     std::vector<PendingBlock> pending;
-    std::vector<float> points, values, local;
+    std::vector<float> points, values, local, cached;
     std::size_t blocks_done = 0;
+    // Block seams: the regions of neighbouring blocks share lattice points (the seam plane and, for
+    // DMC, the halo plane below it). Each such point is decoded exactly once and its value reused by
+    // every block that holds it, so both sides of a seam mesh the same numbers (the decoder may
+    // round differently in a batch of another size). seam_vals holds decoded seam values,
+    // seam_pending the seam points queued in the current batch.
+    const long KB = K * B;
+    std::unordered_map<std::uint64_t, float> seam_vals;
+    std::unordered_map<std::uint64_t, std::uint32_t> seam_pending;
+    auto shared_point = [&](long fx, long fy, long fz) {
+        const long f[3] = {fx, fy, fz};
+        for (int a = 0; a < 3; ++a) {
+            const long r = f[a] % KB;
+            if (r == 0 || (dmc && r == KB - 1)) return true;
+        }
+        return false;
+    };
 
     auto mesh_block = [&](const PendingBlock& pb) {
         const std::size_t count = static_cast<std::size_t>(pb.size[0] * pb.size[1] * pb.size[2]);
         local.assign(count, 0.f);
         std::vector<std::uint8_t> is_exact(count, 0);
         for (std::size_t i = 0; i < pb.exact.size(); ++i) {
-            local[pb.exact[i]] = values[pb.offset + i];
+            const std::int64_t s = pb.src[i];
+            local[pb.exact[i]] = s >= 0 ? values[static_cast<std::size_t>(s)] : cached[static_cast<std::size_t>(-s - 1)];
             is_exact[pb.exact[i]] = 1;
         }
         for (long x = 0; x < pb.size[0]; ++x)
@@ -378,7 +395,10 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
         if (pending.empty()) return true;
         if (!points.empty() && !query_points(query, points, &values, 1u << 15, error)) return false;
         st.queried += points.size() / 3;
+        for (const auto& [key, qi] : seam_pending) seam_vals.emplace(key, values[qi]);
+        seam_pending.clear();
         for (const PendingBlock& pb : pending) mesh_block(pb);
+        cached.clear();
         blocks_done += pending.size();
         if (o.progress) o.progress(blocks_done, st.blocks);
         pending.clear();
@@ -387,7 +407,12 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     };
 
     std::size_t skipped_blocks = 0;
-    for (long bx = 0; bx < nb; ++bx)
+    const std::uint64_t plane = static_cast<std::uint64_t>(nf) * nf;
+    for (long bx = 0; bx < nb; ++bx) {
+        // Seam values below this x slab are not needed any more (regions start at K * c0 - 1).
+        const std::uint64_t keep_from = static_cast<std::uint64_t>(std::max(0L, bx * KB - 1));
+        for (auto it = seam_vals.begin(); it != seam_vals.end();)
+            it = it->first / plane < keep_from ? seam_vals.erase(it) : std::next(it);
         for (long by = 0; by < nb; ++by)
             for (long bz = 0; bz < nb; ++bz) {
                 PendingBlock pb;
@@ -409,13 +434,28 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                     const long hi = std::min(nfl - 1, K * pb.c1[a]);
                     pb.size[a] = hi - pb.lo[a] + 1;
                 }
-                pb.offset = points.size() / 3;
                 for (long x = 0; x < pb.size[0]; ++x)
                     for (long y = 0; y < pb.size[1]; ++y)
                         for (long z = 0; z < pb.size[2]; ++z) {
                             const long fx = pb.lo[0] + x, fy = pb.lo[1] + y, fz = pb.lo[2] + z;
                             if (!exact_point(fx, fy, fz)) continue;
                             pb.exact.push_back(static_cast<std::uint32_t>((x * pb.size[1] + y) * pb.size[2] + z));
+                            const bool shared = shared_point(fx, fy, fz);
+                            const std::uint64_t key = shared ? (static_cast<std::uint64_t>(fx) * nf + static_cast<std::uint64_t>(fy)) * nf + static_cast<std::uint64_t>(fz) : 0;
+                            if (shared) {
+                                if (auto it = seam_vals.find(key); it != seam_vals.end()) {
+                                    cached.push_back(it->second);
+                                    pb.src.push_back(-static_cast<std::int64_t>(cached.size()));
+                                    continue;
+                                }
+                                if (auto it = seam_pending.find(key); it != seam_pending.end()) {
+                                    pb.src.push_back(static_cast<std::int64_t>(it->second));
+                                    continue;
+                                }
+                            }
+                            const auto qi = static_cast<std::uint32_t>(points.size() / 3);
+                            if (shared) seam_pending.emplace(key, qi);
+                            pb.src.push_back(static_cast<std::int64_t>(qi));
                             points.push_back(coord(b, nf, static_cast<std::size_t>(fx)));
                             points.push_back(coord(b, nf, static_cast<std::size_t>(fy)));
                             points.push_back(coord(b, nf, static_cast<std::size_t>(fz)));
@@ -423,6 +463,7 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                 pending.push_back(std::move(pb));
                 if (points.size() / 3 >= o.batch_points && !flush()) return false;
             }
+    }
     if (!flush()) return false;
     blocks_done += skipped_blocks;
     if (o.progress) o.progress(st.blocks, st.blocks);

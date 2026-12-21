@@ -62,7 +62,7 @@ struct RefineOptions {
 
 struct RefineStats {
     std::size_t fine_points = 0;       // per axis
-    std::size_t queried = 0;           // decoder queries (block seams are queried by both blocks)
+    std::size_t queried = 0;           // decoder queries (each fine point at most once; seams are shared)
     std::size_t band_cells = 0;        // coarse band cells (after dilation)
     std::size_t blocks = 0, blocks_meshed = 0;
     std::size_t skipped_quads = 0;     // DMC quads without four valid cells
