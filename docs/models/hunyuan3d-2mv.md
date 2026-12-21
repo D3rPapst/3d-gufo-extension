@@ -42,7 +42,7 @@ The variant is stored in the converted file (`gufo.hunyuan3d_mv.variant`); one s
   QK RMSNorm, no positional encoding, 3072 latent tokens x 64.
 - VAE decoder: the Hunyuan3D-2.1 decoder layout (ShapeVAE of 2.0 and 2.1 are the same code; only
   `num_latents` 3072 and `scale_factor` 0.9990943 differ), run by `src/models/triposg/vae` with
-  `hunyuan3d::vae_shape()`; hierarchical grid, marching cubes, floater removal and decimation as
+  `hunyuan3d::vae_shape()`; hierarchical grid, marching cubes (Lewiner, as the original), floater removal and decimation as
   Hunyuan3D-2.1.
 - The checkpoint holds DiT, VAE and DINO (4.93 GB F16); nothing else is needed.
 

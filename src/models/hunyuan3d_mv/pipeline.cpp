@@ -185,6 +185,8 @@ bool Pipeline::Generate(const std::vector<View>& input, const GenerateOptions& o
     for (int a = 0; a < 3; ++a) { sg.min[a] = -Config::bounds; sg.max[a] = Config::bounds; }
     triposg::MarchingCubesOptions mo;
     mo.inside_positive = true;
+    // As the original (skimage marching_cubes, method "lewiner"): keeps thin parts attached.
+    mo.method = triposg::MarchingCubesMethod::lewiner;
     triposg::Mesh mesh = triposg::marching_cubes(sg, mo);
     grid.half.clear();
     grid.half.shrink_to_fit();
