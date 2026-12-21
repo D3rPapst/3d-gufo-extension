@@ -3,6 +3,7 @@
 #include "src/models/trellis2/runner.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 
 #include "src/models/trellis2/pipeline.hpp"
@@ -50,6 +51,25 @@ public:
         out->print_source = std::move(g.mesh);
         out->extra_json = "{\"remesh_resolution\":" + std::to_string(g.remesh_resolution) + ",\"open_edges\":" + std::to_string(g.open_edges) +
                           ",\"nonmanifold_edges\":" + std::to_string(g.nonmanifold_edges) + ",\"components\":" + std::to_string(g.components) + "}";
+        if (g.texture_size > 0) {   // texture diagnostics (see docs/models/trellis2.md, texture baking)
+            auto list = [](const std::vector<double>& v) {
+                std::string s = "[";
+                char buf[32];
+                for (std::size_t i = 0; i < v.size(); ++i) {
+                    std::snprintf(buf, sizeof buf, "%s%.4f", i ? "," : "", v[i]);
+                    s += buf;
+                }
+                return s + "]";
+            };
+            char cov[32];
+            std::snprintf(cov, sizeof cov, "%.4f", g.texel_coverage);
+            out->extra_json.pop_back();
+            out->extra_json += ",\"texture\":{\"size\":" + std::to_string(g.texture_size) + ",\"charts\":" + std::to_string(g.uv_charts) +
+                               ",\"coverage\":" + cov + ",\"projected_texels\":" + std::to_string(g.projected_texels) +
+                               ",\"nearest_voxel_texels\":" + std::to_string(g.nearest_texels) + ",\"unsampled_texels\":" +
+                               std::to_string(g.unsampled_texels) + ",\"voxel_mean\":" + list(g.voxel_mean_attrs) + ",\"texel_mean\":" +
+                               list(g.texel_mean_attrs) + "}}";
+        }
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }

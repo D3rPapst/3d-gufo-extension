@@ -3,9 +3,16 @@
 // voxel centres and falls back to the nearest voxel for far positions; baking one large
 // triangle with a constant voxel colour fills its texels (and a dilated rim) with that colour
 // and the metallic/roughness channels; the GLB writer embeds TEXCOORD_0, images, textures and a
-// textured material that the reader accepts.
+// textured material that the reader accepts. 21.12.: empty texels are filled (pull-push), values
+// are clipped after the interpolation, the surface projector finds closest points on the raw
+// surface and removes the nearest-voxel fallback for a surface one cell outside the voxels.
 // AI-assisted (Claude Code), 2026-11-12.
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -77,10 +84,100 @@ int main() {
     Expect(bt.base_color[t * 4] == 255 && bt.base_color[t * 4 + 1] == 0 && bt.base_color[t * 4 + 3] == 255, "covered texel is red and opaque");
     Expect(bt.metallic_roughness[t * 3] == 0 && bt.metallic_roughness[t * 3 + 1] == 102 && bt.metallic_roughness[t * 3 + 2] == 51,
            "metallic/roughness texel (G roughness, B metallic) " + std::to_string(bt.metallic_roughness[t * 3 + 1]) + "/" + std::to_string(bt.metallic_roughness[t * 3 + 2]));
-    // a texel just outside the diagonal is filled by the dilation, one far away stays black
+    // a texel just outside the diagonal is filled by the dilation, one far away by the pull-push fill
     const std::size_t near = 33 * 64 + 32, far = 60 * 64 + 60;
     Expect(bt.base_color[near * 4] == 255, "dilation fills the rim");
-    Expect(bt.base_color[far * 4] == 0 && bt.base_color[far * 4 + 3] == 255, "far texel stays empty");
+    Expect(bt.base_color[far * 4] == 255 && bt.base_color[far * 4 + 2] == 0 && bt.base_color[far * 4 + 3] == 255,
+           "far texel is filled with the chart colour, not black (" + std::to_string(bt.base_color[far * 4]) + ")");
+    {
+        std::size_t black = 0;
+        for (std::size_t i = 0; i < bt.base_color.size() / 4; ++i) black += bt.base_color[i * 4] == 0 && bt.base_color[i * 4 + 1] == 0 && bt.base_color[i * 4 + 2] == 0;
+        Expect(black == 0, "no black texel left in the atlas (" + std::to_string(black) + ")");
+        Expect(std::fabs(bt.mean_base_color[0] - 1.0) < 1e-6 && std::fabs(bt.mean_metallic - 0.2) < 1e-3, "mean over covered texels");
+    }
+
+    // --- values are clipped after the interpolation (original: grid_sample_3d, then np.clip)
+    {
+        std::vector<tr::Coord> c2 = {{0, 0, 0}, {1, 0, 0}};
+        std::vector<float> a2 = {1.4f, 0, 0, 0, 0, 1, 0.2f, 0, 0, 0, 0, 1};
+        tr::VoxelAttrSampler s2(c2, a2, 6, 2, 8);
+        tr::UvMesh mid;
+        mid.mesh.vertices = {{0.f, -0.25f, -0.25f}, {0.f, -0.25f, -0.25f}, {0.f, -0.25f, -0.25f}};
+        mid.mesh.faces = {{0, 1, 2}};
+        mid.uv = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+        mid.source = {0, 1, 2};
+        const tr::BakedTextures b2 = tr::bake_textures(mid, s2, 32, 2);
+        Expect(b2.base_color[(2 * 32 + 2) * 4] == 204, "interpolate 1.4 / 0.2 -> 0.8 -> 204, then clip (" + std::to_string(b2.base_color[(2 * 32 + 2) * 4]) + ")");
+    }
+
+    // --- surface projector: a finely triangulated plane z = 0 over [-0.25, 0.25]^2 at resolution 64
+    {
+        const int res = 64, n = 32;
+        tr::Mesh plane;
+        for (int j = 0; j <= n; ++j)
+            for (int i = 0; i <= n; ++i)
+                plane.vertices.push_back({-0.25f + 0.5f * static_cast<float>(i) / n, -0.25f + 0.5f * static_cast<float>(j) / n, 0.f});
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) {
+                const std::uint32_t a = static_cast<std::uint32_t>(j * (n + 1) + i), b = a + 1, c = a + static_cast<std::uint32_t>(n + 1), d = c + 1;
+                plane.faces.push_back({a, b, d});
+                plane.faces.push_back({a, d, c});
+            }
+        tr::Mesh big;   // one triangle much larger than a cell (hole cap)
+        big.vertices = {{-0.4f, -0.4f, 0.f}, {0.4f, -0.4f, 0.f}, {0.f, 0.4f, 0.f}};
+        big.faces = {{0, 1, 2}};
+        for (int which = 0; which < 2; ++which) {
+            tr::SurfaceProjector sp(which == 0 ? plane : big, res, 8);
+            float q[3] = {0.1f, 0.05f, 1.6f / res}, out[3] = {9, 9, 9};
+            Expect(sp.Project(q, out) && std::fabs(out[0] - 0.1f) < 1e-5f && std::fabs(out[1] - 0.05f) < 1e-5f && std::fabs(out[2]) < 1e-6f,
+                   std::string(which == 0 ? "plane" : "big triangle") + ": point 1.6 cells above projects straight down (" + std::to_string(out[2]) + ")");
+            float edge[3] = {0.25f + 1.f / res, 0.f, -1.f / res};
+            if (which == 0) Expect(sp.Project(edge, out) && std::fabs(out[0] - 0.25f) < 1e-5f && std::fabs(out[2]) < 1e-6f, "beyond the edge -> edge point");
+            float far_q[3] = {0.f, 0.f, 20.f / res};
+            out[0] = 9.f;
+            Expect(!sp.Project(far_q, out) && out[0] == 9.f, std::string(which == 0 ? "plane" : "big triangle") + ": 20 cells away is out of reach");
+        }
+        // bake one triangle 1.6 cells above the voxel layer (z cells 31, 32): without projection every
+        // texel needs the nearest-voxel fallback, with projection none
+        std::vector<tr::Coord> vc;
+        std::vector<float> va;
+        for (int x = 16; x < 48; ++x)
+            for (int y = 16; y < 48; ++y)
+                for (int z = 31; z <= 32; ++z) {
+                    vc.push_back({x, y, z});
+                    const float r = static_cast<float>(x - 16) / 31.f;
+                    va.insert(va.end(), {r, 0.5f, 0.2f, 0.f, 0.8f, 1.f});
+                }
+        tr::VoxelAttrSampler vs(vc, va, 6, res, 8);
+        tr::UvMesh lifted;
+        const float h = 1.6f / res;
+        lifted.mesh.vertices = {{-0.2f, -0.2f, h}, {0.2f, -0.2f, h}, {-0.2f, 0.2f, h}};
+        lifted.mesh.faces = {{0, 1, 2}};
+        lifted.uv = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+        lifted.source = {0, 1, 2};
+        tr::SurfaceProjector sp(plane, res, 8);
+        const tr::BakedTextures without = tr::bake_textures(lifted, vs, 64, 2);
+        const tr::BakedTextures with = tr::bake_textures(lifted, vs, 64, 2, &sp);
+        Expect(without.nearest_texels == without.covered_texels && without.projected_texels == 0,
+               "lifted surface: all texels need the nearest voxel (" + std::to_string(without.nearest_texels) + "/" + std::to_string(without.covered_texels) + ")");
+        Expect(with.nearest_texels == 0 && with.projected_texels == with.covered_texels && with.unsampled_texels == 0,
+               "projected: trilinear everywhere (" + std::to_string(with.nearest_texels) + " nearest)");
+        // the red ramp is smooth with projection: neighbouring texels differ by at most a few steps
+        int max_jump = 0;
+        for (int x = 1; x < 30; ++x) max_jump = std::max(max_jump, std::abs(static_cast<int>(with.base_color[(5 * 64 + x) * 4]) - static_cast<int>(with.base_color[(5 * 64 + x - 1) * 4])));
+        Expect(max_jump <= 4, "projected ramp is smooth (max step " + std::to_string(max_jump) + ")");
+    }
+
+    // --- attribute dump round trip
+    {
+        const std::string path = "trellis2_attr_dump_test.gtra";
+        Expect(tr::write_attr_dump(coords, attrs, 2, path), "attribute dump written");
+        std::vector<tr::Coord> c3;
+        std::vector<float> a3;
+        int r3 = 0, ch3 = 0;
+        Expect(tr::read_attr_dump(path, &c3, &a3, &r3, &ch3) && r3 == 2 && ch3 == 6 && c3 == coords && a3 == attrs, "attribute dump reads back");
+        std::remove(path.c_str());
+    }
 
     // --- GLB with textures
     if (ok) {
