@@ -169,9 +169,9 @@ tp::SdfQuery Analytic(std::function<float(float, float, float)> f, std::size_t* 
     };
 }
 
-void BlockwiseMatchesDenseTest() {
-    const int nc = 33;  // fine 65
-    const std::size_t nf = 65;
+void BlockwiseMatchesDenseTest(int factor) {
+    const int nc = 33;  // fine 65 / 97 / 129
+    const std::size_t nf = static_cast<std::size_t>(factor) * 32 + 1;
     const float b = 1.f;
     auto field = [](float x, float y, float z) {  // two lobes + a thin bridge: several blocks, seams crossed
         const float s1 = std::sqrt((x - 0.3f) * (x - 0.3f) + y * y + z * z) - 0.35f;
@@ -193,18 +193,19 @@ void BlockwiseMatchesDenseTest() {
         ro.bounds = b;
         ro.dense = true;
         ro.block_cells = 5;  // uneven blocks
+        ro.factor = factor;
         ro.batch_points = 3000;
         ro.method = method;
         tp::Mesh m;
         tp::RefineStats st;
         std::string error;
         Expect(tp::refine_mesh_blockwise(Analytic(field, nullptr), nullptr, nc, ro, &m, &st, &error), "blockwise dense ok " + error);
-        const std::string name = method == tp::SurfaceMethod::dmc ? "dmc" : method == tp::SurfaceMethod::mc_lewiner ? "lewiner" : "classic";
+        const std::string name = std::string(method == tp::SurfaceMethod::dmc ? "dmc" : method == tp::SurfaceMethod::mc_lewiner ? "lewiner" : "classic") + " x" + std::to_string(factor);
         Expect(m.faces.size() == ref.faces.size(), "blockwise dense " + name + " faces " + std::to_string(m.faces.size()) + " = " + std::to_string(ref.faces.size()));
         Expect(m.vertices.size() == ref.vertices.size(), "blockwise dense " + name + " vertices " + std::to_string(m.vertices.size()) + " = " + std::to_string(ref.vertices.size()));
         Expect(tp::count_open_edges(m) == 0, "blockwise dense " + name + " closed");
         Expect(std::fabs(tp::signed_volume(m) - tp::signed_volume(ref)) < 1e-4 * std::fabs(tp::signed_volume(ref)), "blockwise dense " + name + " same volume");
-        Expect(st.fine_points == nf, "fine lattice 2 * (nc - 1) + 1");
+        Expect(st.fine_points == nf, "fine lattice factor * (nc - 1) + 1");
     }
     // Band mode on a coarse grid of the same field (logit-like scale): closed, same topology.
     const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
@@ -218,13 +219,14 @@ void BlockwiseMatchesDenseTest() {
         ro.block_cells = 4;
         ro.batch_points = 2000;
         ro.method = method;
+        ro.factor = factor;
         tp::Mesh m;
         tp::RefineStats st;
         std::string error;
         std::size_t calls = 0;
         Expect(tp::refine_mesh_blockwise(Analytic(field, &calls), half.data(), nc, ro, &m, &st, &error), "blockwise band ok " + error);
         const Topo t = Topology(m);
-        Expect(tp::count_open_edges(m) == 0 && t.parts == 1 && t.genus == 0, "blockwise band closed, one part");
+        Expect(tp::count_open_edges(m) == 0 && t.parts == 1 && t.genus == 0, "blockwise band closed, one part x" + std::to_string(factor));
         Expect(calls < nf * nf * nf, "band queries fewer points than dense (" + std::to_string(calls) + ")");
         Expect(st.skipped_quads == 0, "band: no skipped quads");
     }
@@ -425,10 +427,12 @@ void Full1024Probe() {
     tp::extract_sdf_grid(Analytic(field, &calls), go, &g, &error);
     const double t_grid = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("full: grid 256->512 %.1f s, %zu queries\n", t_grid, calls);
+    for (int factor : {2, 3})
     for (auto method : {tp::SurfaceMethod::mc_lewiner, tp::SurfaceMethod::dmc}) {
         tp::RefineOptions ro;
         ro.bounds = b;
         ro.method = method;
+        ro.factor = factor;
         tp::Mesh m;
         tp::RefineStats st;
         std::size_t c2 = 0;
@@ -443,9 +447,9 @@ void Full1024Probe() {
             const float d = nrm[0] * q.x + nrm[1] * (q.y + 0.7f) + nrm[2] * q.z;
             if (std::fabs(d) < 0.01f) cuff.faces.push_back(f);
         }
-        std::printf("full 1024 %s: %.1f s, queries %zu, band cells %zu, blocks %zu/%zu, faces %zu, parts %zu, skipped quads %zu, "
+        std::printf("full %d %s: %.1f s, queries %zu, band cells %zu, blocks %zu/%zu, faces %zu, parts %zu, skipped quads %zu, "
                     "cuff faces %zu\n",
-                    method == tp::SurfaceMethod::dmc ? "dmc" : "lewiner", t, st.queried, st.band_cells, st.blocks_meshed, st.blocks,
+                    factor * 512, method == tp::SurfaceMethod::dmc ? "dmc" : "lewiner", t, st.queried, st.band_cells, st.blocks_meshed, st.blocks,
                     m.faces.size(), tp::component_sizes(m).size(), st.skipped_quads, cuff.faces.size());
     }
     tp::ScalarGrid sg;
@@ -468,7 +472,7 @@ int main() {
     DmcSphereTest();
     DmcRandomTest();
     DmcNanTest();
-    BlockwiseMatchesDenseTest();
+    for (int factor : {2, 3, 4}) BlockwiseMatchesDenseTest(factor);
     FlashGridTest();
     ThinSheetStudy();
     if (failures) {

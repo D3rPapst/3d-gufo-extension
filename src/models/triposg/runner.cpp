@@ -38,8 +38,9 @@ public:
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }
-    // 1024: band 256 -> 512 -> 1023 points, meshed block by block (pipeline.cpp, sdf_refine.hpp).
-    std::vector<int> resolutions() const override { return {256, 512, 1024}; }
+    // 1024 / 1536 / 2048: band 256 -> 512, then a blockwise band level with factor 2 / 3 / 4
+    // (pipeline.cpp, sdf_refine.hpp).
+    std::vector<int> resolutions() const override { return {256, 512, 1024, 1536, 2048}; }
 
 private:
     std::unique_ptr<Pipeline> pipeline_;

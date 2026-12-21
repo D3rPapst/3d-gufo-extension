@@ -60,7 +60,7 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // GUFO_TRIPOSG_DENSE=1 (query the whole final grid, no band: reference; at 1024 about 1.07 G
 // queries), GUFO_TRIPOSG_PATH=flash (the original's default flash_extract_geometry: 64 -> 127 ->
 // 253 -> 505 points, unqueried points NaN, dual marching cubes), GUFO_TRIPOSG_RES=256|512|1024
-// (overrides the request), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
+// (overrides the request; also 1536, 2048), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
 // decoder is negative inside, so a positive level thickens thin parts), GUFO_TRIPOSG_DUMP (field
 // dump, see dump_field).
 struct GeometryChoice {
@@ -286,9 +286,11 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         dop.inside_positive = false;
         mesh = dual_marching_cubes(sg, dop, &skipped_quads);
     } else if (resolution >= 1024) {
-        // Band 256 -> 512 as below, then one more band level to 1023 points per axis, meshed
-        // block by block (no 1024^3 grid in memory). Dense: every fine point queried.
-        path_name = gc.dense ? "dense1024" : "band1024";
+        // Band 256 -> 512 as below, then one more band level with factor = resolution / 512 fine
+        // cells per 512 cell (1024: 1023 points per axis, 1536: 1534, 2048: 2045), meshed block by
+        // block (no full fine grid in memory). Dense: every fine point queried.
+        const int factor = std::max(2, (resolution + 256) / 512);
+        path_name = std::string(gc.dense ? "dense" : "band") + std::to_string(factor * 512);
         SdfGridResult grid;
         if (!gc.dense) {
             SdfGridOptions go;
@@ -312,6 +314,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         ro.band = gc.band;
         ro.dilate = gc.dilate;
         ro.dense = gc.dense;
+        ro.factor = factor;
         ro.method = gc.dmc ? SurfaceMethod::dmc
                   : gc.mc == MarchingCubesMethod::classic ? SurfaceMethod::mc_classic
                   : gc.mc == MarchingCubesMethod::classic_join_inside ? SurfaceMethod::mc_join : SurfaceMethod::mc_lewiner;
