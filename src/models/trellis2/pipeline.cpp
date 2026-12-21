@@ -97,14 +97,20 @@ std::vector<const float*> pointers(const std::vector<std::vector<float>>& v) {
 // Colours per mesh vertex from the per-voxel attributes [N, 6] (base colour 3, metallic,
 // roughness, alpha) by voxel lookup; returns RGBA [vertices * 4] and the mean metallic /
 // roughness of the used voxels.
-std::vector<float> voxel_colours(const Mesh& mesh, const VoxelAttrSampler& sampler, float* metallic, float* roughness) {
+// With `surface` the positions are first projected onto the raw decoder surface (as the original
+// export does for its texels); values are clipped to [0, 1] after the interpolation.
+std::vector<float> voxel_colours(const Mesh& mesh, const VoxelAttrSampler& sampler, float* metallic, float* roughness,
+                                 const SurfaceProjector* surface) {
     std::vector<float> out(mesh.vertices.size() * 4, 1.f);
     double m_sum = 0, r_sum = 0;
     std::size_t used = 0;
     for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
         const MeshVertex& v = mesh.vertices[i];
+        float p[3] = {v.x, v.y, v.z};
+        if (surface) { const float q[3] = {v.x, v.y, v.z}; surface->Project(q, p); }
         float a[16];
-        if (!sampler.Sample(v.x, v.y, v.z, a)) { out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = 0.5f; continue; }
+        if (!sampler.Sample(p[0], p[1], p[2], a)) { out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = 0.5f; continue; }
+        for (int c = 0; c < 5; ++c) a[c] = std::clamp(a[c], 0.f, 1.f);
         out[i * 4] = a[0]; out[i * 4 + 1] = a[1]; out[i * 4 + 2] = a[2]; out[i * 4 + 3] = 1.f;
         m_sum += a[3]; r_sum += a[4];
         ++used;
@@ -369,7 +375,31 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
         if (!m.tex_dec->Forward(tex.data(), coords, &tdec, error, guided)) return false;
         if (tdec.coords != dec.coords) { if (error) *error = "texture decoder voxels differ from the shape decoder"; return false; }
         attrs = std::move(tdec.outputs);
-        for (auto& v : attrs) v = std::clamp(v * 0.5f + 0.5f, 0.f, 1.f);
+        // decode_tex_slat: x * 0.5 + 0.5, not clipped here - the original clips after grid_sample_3d
+        for (auto& v : attrs) v = v * 0.5f + 0.5f;
+        {
+            double mean[6] = {}, lo[6], hi[6];
+            for (int c = 0; c < 6; ++c) { lo[c] = 1e30; hi[c] = -1e30; }
+            const std::size_t n = attrs.size() / 6;
+            for (std::size_t i = 0; i < n; ++i)
+                for (int c = 0; c < 6; ++c) {
+                    const double v = attrs[i * 6 + static_cast<std::size_t>(c)];
+                    mean[c] += v; lo[c] = std::min(lo[c], v); hi[c] = std::max(hi[c], v);
+                }
+            char buf[400];
+            std::snprintf(buf, sizeof buf,
+                          "texture: %zu voxels, mean base colour %.3f %.3f %.3f, metallic %.3f, roughness %.3f, alpha %.3f "
+                          "(min/max metallic %.2f/%.2f, roughness %.2f/%.2f)",
+                          n, mean[0] / std::max<std::size_t>(n, 1), mean[1] / std::max<std::size_t>(n, 1), mean[2] / std::max<std::size_t>(n, 1),
+                          mean[3] / std::max<std::size_t>(n, 1), mean[4] / std::max<std::size_t>(n, 1), mean[5] / std::max<std::size_t>(n, 1),
+                          lo[3], hi[3], lo[4], hi[4]);
+            diag(buf);
+            result->voxel_mean_attrs.assign(mean, mean + 6);
+            for (auto& v : result->voxel_mean_attrs) v /= static_cast<double>(std::max<std::size_t>(n, 1));
+        }
+        if (const char* dump = std::getenv("GUFO_TRELLIS2_DUMP_ATTRS")) {   // coords + attributes for offline checks
+            if (!write_attr_dump(dec.coords, attrs, res, dump)) diag(std::string("texture: could not write ") + dump);
+        }
         result->seconds_texture = seconds_since(t0);
         if (cancelled(cancel)) return fail_cancel();
     }
@@ -426,6 +456,13 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
     // consistently wound surface one cell outside the raw one. GUFO_TRELLIS2_REMESH=0 keeps the
     // raw surface (the 2.2.31 behaviour); GUFO_TRELLIS2_REMESH_MAX_RES caps the grid (default 1024,
     // 0 = the decoder grid).
+    // The original samples the texture on the raw surface (o_voxel.postprocess.to_glb: cuBVH
+    // projection of every texel onto the mesh it got from the decoder), so keep it for the bake.
+    // GUFO_TRELLIS2_TEX_PROJECT=0 samples at the exported surface instead (the old behaviour).
+    const char* project_env = std::getenv("GUFO_TRELLIS2_TEX_PROJECT");
+    const bool project_texture = !attrs.empty() && !(project_env != nullptr && std::string(project_env) == "0");
+    Mesh raw_surface;
+    if (project_texture) raw_surface = mesh;
     const char* remesh_env = std::getenv("GUFO_TRELLIS2_REMESH");
     if (!(remesh_env != nullptr && std::string(remesh_env) == "0")) {
         RemeshOptions ro;
@@ -465,6 +502,13 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
     float metallic = 0.f, roughness = 0.9f;
     std::unique_ptr<VoxelAttrSampler> sampler;
     if (!attrs.empty()) sampler = std::make_unique<VoxelAttrSampler>(dec.coords, attrs, 6, res, 8);
+    std::unique_ptr<SurfaceProjector> surface;
+    if (project_texture) {
+        const auto t_proj = Clock::now();
+        surface = std::make_unique<SurfaceProjector>(std::move(raw_surface), res, 8);
+        diag("texture: raw surface for sampling, " + std::to_string(surface->faces()) + " faces, triangle reach " +
+             std::to_string(surface->reach_cells()) + " cells, " + std::to_string(seconds_since(t_proj)) + " s");
+    }
     const MeshStats ms = mesh_stats(to_y_up(mesh));   // topology of the closed mesh, before seam duplication
     UvMesh uvm;
     BakedTextures baked;
@@ -473,17 +517,36 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
         const auto t_bake = Clock::now();
         std::string unwrap_error;
         if (unwrap_uv(mesh, o.texture_size, &uvm, &unwrap_error)) {
-            baked = bake_textures(uvm, *sampler, o.texture_size);
+            baked = bake_textures(uvm, *sampler, o.texture_size, 8, surface.get());
             mesh = std::move(uvm.mesh);
             textured = true;
             result->uv_charts = uvm.charts;
             result->texture_size = static_cast<std::size_t>(o.texture_size);
             result->unsampled_texels = baked.unsampled_texels;
             result->texel_coverage = static_cast<double>(baked.covered_texels) / (static_cast<double>(o.texture_size) * static_cast<double>(o.texture_size));
+            result->nearest_texels = baked.nearest_texels;
+            result->projected_texels = baked.projected_texels;
+            result->texel_mean_attrs = {baked.mean_base_color[0], baked.mean_base_color[1], baked.mean_base_color[2], baked.mean_metallic,
+                                        baked.mean_roughness};
+            // Optional metallic scale (GUFO_TRELLIS2_METALLIC_SCALE, default 1 = the model's value as the original).
+            if (const char* ms = std::getenv("GUFO_TRELLIS2_METALLIC_SCALE")) {
+                const float k = std::clamp(static_cast<float>(std::atof(ms)), 0.f, 1.f);
+                for (std::size_t t = 2; t < baked.metallic_roughness.size(); t += 3)
+                    baked.metallic_roughness[t] = static_cast<std::uint8_t>(std::lround(baked.metallic_roughness[t] * k));
+            }
+            char buf[400];
+            std::snprintf(buf, sizeof buf,
+                          "bake: %d px, %zu charts, coverage %.3f, covered %zu, projected %zu, nearest-voxel %zu, unsampled %zu; mean base colour "
+                          "%.3f %.3f %.3f, metallic %.3f, roughness %.3f",
+                          o.texture_size, uvm.charts, result->texel_coverage, baked.covered_texels, baked.projected_texels, baked.nearest_texels,
+                          baked.unsampled_texels, baked.mean_base_color[0], baked.mean_base_color[1], baked.mean_base_color[2], baked.mean_metallic,
+                          baked.mean_roughness);
+            diag(buf);
         }
         result->seconds_bake = seconds_since(t_bake);
     }
-    if (sampler) colours = voxel_colours(mesh, *sampler, &metallic, &roughness);
+    if (sampler) colours = voxel_colours(mesh, *sampler, &metallic, &roughness, surface.get());
+    surface.reset();
     mesh = to_y_up(mesh);
     result->vertices = mesh.vertices.size();
     result->faces = mesh.faces.size();

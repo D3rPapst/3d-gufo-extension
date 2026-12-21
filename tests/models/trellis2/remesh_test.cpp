@@ -4,19 +4,24 @@
 // and edge-manifold, wound outwards; cavities are filled (one shell instead of an inner offset
 // shell). With GUFO3D_TRELLIS2_MESH_DUMP=<file> (GTRM dump, see remesh.hpp or
 // tools/trellis2/glb_to_dump.py) a real TRELLIS.2 mesh is remeshed at
-// GUFO3D_TRELLIS2_REMESH_RES (default 512) and decimated to GUFO3D_TRELLIS2_MAX_FACES (default
+// GUFO3D_TRELLIS2_REMESH_RES (default 512; GUFO3D_TRELLIS2_DENSE_OUT=<file> writes that mesh) and
+// decimated to GUFO3D_TRELLIS2_MAX_FACES (default
 // 500000), and both stages must have 0 open and 0 non-manifold edges;
 // GUFO3D_TRELLIS2_MESH_OUT=<file> writes the result.
 // AI-assisted (Claude Code), 2026-12-21.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "src/models/trellis2/mesh_post.hpp"
 #include "src/models/trellis2/remesh.hpp"
+#include "src/models/trellis2/texture_bake.hpp"
+#include "src/models/triposg/mesh_decimate.hpp"
 
 namespace tr = gufo::trellis2;
 
@@ -89,6 +94,32 @@ void RealDump(const char* path) {
               << " s, total " << sec << " s\n";
     ExpectWatertight(m, "real dump remeshed", 0);
     Expect(st.missing_quads == 0 && st.unresolved_cells == 0, "real dump: no missing quads, no unresolved cells");
+    {   // texture sampling positions: project the remeshed vertices back onto the raw surface
+        const auto tp = std::chrono::steady_clock::now();
+        const tr::SurfaceProjector sp(raw, o.resolution, 8);
+        const double build = std::chrono::duration<double>(std::chrono::steady_clock::now() - tp).count();
+        const std::size_t n = std::min<std::size_t>(m.vertices.size(), 2000000);
+        std::size_t found = 0, far = 0;
+        double sum = 0, worst = 0;
+        const auto tq = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < n; ++i) {
+            const float q[3] = {m.vertices[i].x, m.vertices[i].y, m.vertices[i].z};
+            float out[3];
+            if (!sp.Project(q, out)) continue;
+            ++found;
+            const double d = std::sqrt(double(out[0] - q[0]) * (out[0] - q[0]) + double(out[1] - q[1]) * (out[1] - q[1]) +
+                                       double(out[2] - q[2]) * (out[2] - q[2])) * o.resolution;
+            sum += d;
+            worst = std::max(worst, d);
+            far += d > 2.0;
+        }
+        const double q_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tq).count();
+        std::cout << "projection: build " << build << " s (reach " << sp.reach_cells() << " cells), " << n << " queries in " << q_sec << " s ("
+                  << q_sec / std::max<std::size_t>(n, 1) * 1e6 << " us each, one thread), found " << found << ", mean distance "
+                  << sum / std::max<std::size_t>(found, 1) << " cells, max " << worst << ", above 2 cells " << far << '\n';
+        Expect(found == n, "every remeshed vertex finds the raw surface");
+        Expect(sum / std::max<std::size_t>(found, 1) < 1.5, "remeshed surface lies about one cell outside the raw one");
+    }
     if (max_faces > 0 && m.faces.size() > max_faces) {
         const auto t1 = std::chrono::steady_clock::now();
         m = tr::decimate_mesh(m, max_faces);
