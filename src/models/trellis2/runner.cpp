@@ -32,6 +32,7 @@ public:
         o.texture = r.texture && pipeline_->has_texture();
         o.texture_size = o.texture ? std::clamp(r.texture_size, 0, 4096) : 0;
         o.keep_mesh = r.print_ready;
+        o.metallic_scale = static_cast<float>(r.metallic_scale);
         GenerateResult g;
         if (!pipeline_->Generate(views, o, progress, cancel, &g, error)) return false;
         out->glb = std::move(g.glb);

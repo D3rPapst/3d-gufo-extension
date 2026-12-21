@@ -122,8 +122,23 @@ B metallic). As in `o_voxel.postprocess.to_glb`:
 | Variable | Default | Meaning |
 |---|---|---|
 | `GUFO_TRELLIS2_TEX_PROJECT` | on | `0` samples at the exported surface (before 0.3.2) |
-| `GUFO_TRELLIS2_METALLIC_SCALE` | `1` | multiplies the baked metallic channel (0..1), for checks |
+| `GUFO_TRELLIS2_METALLIC_SCALE` | unset | overrides the request option `metallic_scale` (0..1) |
 | `GUFO_TRELLIS2_DUMP_ATTRS` | unset | writes the voxel coordinates and attributes (GTRA, see `texture_bake.hpp`) |
+
+**Metallic.** The 1024 texture flow (used for `resolution` 1024 and 1536) often predicts metal on
+cloth and skin; the original shows the same (microsoft/TRELLIS.2#207: suit metallic 0.0-0.84
+depending on seed and matte, 512 flow fine). Measured on a cartoon figure: mean voxel metallic
+0.94 at 1024 and 1536. Channel order (`base_color 0:3, metallic 3:4, roughness 4:5, alpha 5:6`),
+scaling (`x * 0.5 + 0.5`) and clipping are those of the original. The request option
+`metallic_scale` (0..1, default 1 = as the model) scales the metallic texture / factor; 0 gives a
+non-metallic material.
+
+**1536 colours.** At 1536 the texture flow runs on a 96^3 token grid (the 1024 flow was trained
+on 64^3); on the same figure the mean voxel base colour came out about half as bright as at 1024
+(0.27 / 0.21 / 0.20 against 0.52 / 0.41 / 0.37), already before baking. The code path is the same
+as the original's `1536_cascade` (same flow, RoPE on the token coordinates, guided texture
+decoder); whether the original darkens the same way is not verified. For textured results 1024 is
+the safer choice.
 
 The worker log has a line `texture: ... mean base colour ..., metallic ...` (over all voxels) and
 `bake: ... projected ..., nearest-voxel ..., mean base colour ...` (over the covered texels); the
