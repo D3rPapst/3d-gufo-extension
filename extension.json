@@ -153,6 +153,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_alpha_islands_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_triposg_marching_cubes_test": {
       "requires": [
         "testing"
@@ -280,6 +286,12 @@
       "role": "test"
     },
     "gufo3d_trellis2_png_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_trellis2_remesh_test": {
       "requires": [
         "testing"
       ],
