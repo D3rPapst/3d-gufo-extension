@@ -23,14 +23,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "shims"))
-SRC = os.environ.get("UNIRIG_SRC", r"D:\claude\gufo-arbeit\unirig-port\unirig-src")
+SRC = os.environ.get("UNIRIG_SRC", r"work\unirig-port\unirig-src")
 sys.path.insert(1, SRC)
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-CKPT_AR = r"D:\llm-modelle\gufo\modelle\VAST-AI\UniRig\skeleton\articulation-xl_quantization_256\model.ckpt"
-CKPT_SKIN = r"D:\llm-modelle\gufo\modelle\VAST-AI\UniRig\skin\articulation-xl\model.ckpt"
+CKPT_AR = r"models\VAST-AI\UniRig\skeleton\articulation-xl_quantization_256\model.ckpt"
+CKPT_SKIN = r"models\VAST-AI\UniRig\skin\articulation-xl\model.ckpt"
 torch.set_num_threads(max(1, (os.cpu_count() or 4) // 2))
 
 

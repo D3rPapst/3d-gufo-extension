@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # UniRig checkpoints -> safetensors for the native gufo port. KI-unterstuetzt (Claude Code), 20.12.2026.
 #
-#   python -I convert.py --ckpt-dir D:\llm-modelle\gufo\modelle\VAST-AI\UniRig --out D:\llm-modelle\gufo\modelle\VAST-AI\UniRig\gufo
+#   python -I convert.py --ckpt-dir models\VAST-AI\UniRig --out models\VAST-AI\UniRig\gufo
 #
 # Writes unirig_skeleton.safetensors and unirig_skin.safetensors (F32, names as in the Lightning
 # state dict without "model."), with these changes for the native kernels:

@@ -26,14 +26,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "shims"))
 # Clone of DreamTechAI/Direct3D-V3 (tested at 9429fd8); its code is imported, never modified.
-CODE_DIR = os.environ.get("DIRECT3D_V3_CODE", r"D:\claude\gufo-arbeit\3d-port\direct3d-v3-src\code-9429fd8")
+CODE_DIR = os.environ.get("DIRECT3D_V3_CODE", r"work\3d-port\direct3d-v3-src\code-9429fd8")
 sys.path.insert(1, CODE_DIR)
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-MODEL_DIR = Path(os.environ.get("DIRECT3D_V3_MODEL", r"D:\llm-modelle\gufo\modelle\wushuang98\Direct3D-V3-1.1"))
-DINO_DIR = Path(os.environ.get("DIRECT3D_V3_DINO", r"D:\llm-modelle\gufo\modelle\facebook\dinov3-vith16plus-pretrain-lvd1689m"))
+MODEL_DIR = Path(os.environ.get("DIRECT3D_V3_MODEL", r"models\wushuang98\Direct3D-V3-1.1"))
+DINO_DIR = Path(os.environ.get("DIRECT3D_V3_DINO", r"models\facebook\dinov3-vith16plus-pretrain-lvd1689m"))
 
 
 def host_free_gb():

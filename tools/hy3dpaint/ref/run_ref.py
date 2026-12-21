@@ -33,10 +33,10 @@ import types
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SRC = Path(os.environ.get("HY3D_SRC", r"D:\claude\gufo-arbeit\hy3d-paint-port\ref\Hunyuan3D-2.1\hy3dpaint"))
-ESR = Path(os.environ.get("ESRGAN_SRC", r"D:\claude\gufo-arbeit\hy3d-paint-port\ref\esrgan-src"))
-BUILD = Path(os.environ.setdefault("HY3D_REF_BUILD", r"D:\claude\gufo-arbeit\hy3d-paint-port\build-ref"))
-MODEL = Path(os.environ.get("HY3D_MODEL", r"D:\llm-modelle\gufo\modelle\tencent\Hunyuan3D-2.1-paint"))
+SRC = Path(os.environ.get("HY3D_SRC", r"work\hy3d-paint-port\ref\Hunyuan3D-2.1\hy3dpaint"))
+ESR = Path(os.environ.get("ESRGAN_SRC", r"work\hy3d-paint-port\ref\esrgan-src"))
+BUILD = Path(os.environ.setdefault("HY3D_REF_BUILD", r"work\hy3d-paint-port\build-ref"))
+MODEL = Path(os.environ.get("HY3D_MODEL", r"models\tencent\Hunyuan3D-2.1-paint"))
 sys.path.insert(0, str(HERE / "shims"))
 sys.path.insert(1, str(SRC))
 

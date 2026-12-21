@@ -2,14 +2,14 @@
 # Builds the two C++ helpers of the ORIGINAL Hunyuan3D-2.1 paint code for the CPU reference
 # (no CUDA): custom_rasterizer's CPU rasteriser (functions copied verbatim out of rasterizer.cpp /
 # rasterizer.h, torch wrappers dropped, C ABI for ctypes) and mesh_inpaint_processor (pybind11,
-# unchanged source). MSVC; holds D:\llm-modelle\gufo\.build-lock while compiling.
+# unchanged source). MSVC; holds gufo-data\.build-lock while compiling.
 #   python -I build_ref_ext.py --src <Hunyuan3D-2.1>/hy3dpaint --out <dir>
 # KI-unterstuetzt (Claude Code), 20.12.2026.
 import argparse, os, re, subprocess, sys, sysconfig, time
 from pathlib import Path
 
 VCVARS = r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-LOCK = r"D:\llm-modelle\gufo\.build-lock"
+LOCK = r"gufo-data\.build-lock"
 
 def extract(text, name):
     i = text.index(name)

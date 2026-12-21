@@ -72,7 +72,7 @@ def add_all(w: Writer, sd: dict, prefix=""):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default=r"D:\llm-modelle\gufo\modelle\tencent\Hunyuan3D-2.1-paint")
+    ap.add_argument("--src", default=r"models\tencent\Hunyuan3D-2.1-paint")
     ap.add_argument("--out", default="")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
