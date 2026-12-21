@@ -461,8 +461,8 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
     // GUFO_TRELLIS2_TEX_PROJECT=0 samples at the exported surface instead (the old behaviour).
     const char* project_env = std::getenv("GUFO_TRELLIS2_TEX_PROJECT");
     const bool project_texture = !attrs.empty() && !(project_env != nullptr && std::string(project_env) == "0");
-    Mesh raw_surface;
-    if (project_texture) raw_surface = mesh;
+    Mesh raw_surface;   // filled below without an extra copy while the remesh runs (host RAM at 1536)
+    bool have_raw = false;
     const char* remesh_env = std::getenv("GUFO_TRELLIS2_REMESH");
     if (!(remesh_env != nullptr && std::string(remesh_env) == "0")) {
         RemeshOptions ro;
@@ -472,6 +472,7 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
         RemeshStats rs;
         Mesh remeshed = remesh_narrow_band(mesh, ro, &rs);
         if (!remeshed.faces.empty()) {
+            if (project_texture) { raw_surface = std::move(mesh); have_raw = true; }
             mesh = std::move(remeshed);
             // Specks (stray voxels of the decoder) become tiny closed blobs: drop pieces below
             // 0.02 % of the faces (at least 32).
@@ -487,9 +488,10 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
                  std::to_string(rs.seconds_contour) + " s");
         }
     }
+    if (project_texture && !have_raw) raw_surface = mesh;   // no remesh: the decimation consumes `mesh`
     report("mesh", 2, 3);
     if (o.max_faces > 0 && mesh.faces.size() > static_cast<std::size_t>(o.max_faces))
-        mesh = decimate_mesh(mesh, static_cast<std::size_t>(o.max_faces));
+        mesh = decimate_mesh(std::move(mesh), static_cast<std::size_t>(o.max_faces));
     {
         const TopologyStats ts = topology_stats(mesh);
         result->nonmanifold_edges = ts.nonmanifold_edges;
