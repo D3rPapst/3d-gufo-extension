@@ -15,6 +15,7 @@
 
 #include <gufo/ext/image.hpp>
 
+#include "src/core/image/alpha_islands.hpp"
 #include "src/core/mesh/print_ready.hpp"
 
 namespace gufo::models::gufo3d {
@@ -484,6 +485,19 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
     if (progress && !progress(phase, static_cast<std::uint64_t>(reported), 100)) cancel.store(true);
   };
 
+  // Stray opaque pixels apart from the object (corner pixels, background-removal specks) would
+  // widen every model's alpha crop to the whole frame: clear small detached islands first.
+  AlphaIslandStats islands;
+  auto clean_view = [&](std::vector<std::uint8_t>* rgba, int w, int h) {
+    if (rgba->empty()) return;
+    const AlphaIslandStats s = drop_alpha_islands(rgba, w, h);
+    islands.islands += s.islands;
+    islands.dropped += s.dropped;
+    islands.dropped_pixels += s.dropped_pixels;
+  };
+  clean_view(&r.rgba, r.width, r.height);
+  for (auto& v : r.more_views) clean_view(&v.rgba, v.width, v.height);
+
   triposg::ObjektResult out;
   const auto started = std::chrono::steady_clock::now();
   if (!runner_->Run(r, report, &cancel, &out, error)) {
@@ -546,7 +560,10 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   t += ",\"seconds_total\":" + JsonNumber(seconds);
   if (const std::string a = runner_->attribution(); !a.empty()) t += ",\"attribution\":" + JsonString(a);
   if (!print_json.empty()) t += ",\"print\":" + print_json;
-  if (!out.extra_json.empty()) t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : ",\"rig\":") + out.extra_json;
+  if (islands.dropped > 0)
+    t += ",\"alpha_islands_dropped\":" + std::to_string(islands.dropped) + ",\"alpha_pixels_dropped\":" + std::to_string(islands.dropped_pixels);
+  if (!out.extra_json.empty())
+    t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : (model_ == Model::kTrellis2 ? ",\"mesh\":" : ",\"rig\":")) + out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);
   return true;

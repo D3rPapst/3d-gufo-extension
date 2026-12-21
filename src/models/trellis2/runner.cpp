@@ -3,6 +3,7 @@
 #include "src/models/trellis2/runner.hpp"
 
 #include <algorithm>
+#include <string>
 
 #include "src/models/trellis2/pipeline.hpp"
 
@@ -47,6 +48,8 @@ public:
         out->resolution = g.resolution;
         out->tokens = g.tokens;
         out->print_source = std::move(g.mesh);
+        out->extra_json = "{\"remesh_resolution\":" + std::to_string(g.remesh_resolution) + ",\"open_edges\":" + std::to_string(g.open_edges) +
+                          ",\"nonmanifold_edges\":" + std::to_string(g.nonmanifold_edges) + ",\"components\":" + std::to_string(g.components) + "}";
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }
