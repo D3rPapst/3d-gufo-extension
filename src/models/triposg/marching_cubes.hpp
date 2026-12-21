@@ -1,5 +1,7 @@
-// TripoSG: CPU marching cubes (classic 256-case table) for SDF grids.
-// AI-assisted (Claude Code), 2026-11-12.
+// TripoSG: CPU marching cubes for SDF grids: the classic 256-case table (Bourke) and the
+// Lewiner et al. variant with ambiguity resolution (as skimage.measure.marching_cubes,
+// method="lewiner", which the original TripoSG pipeline uses).
+// AI-assisted (Claude Code), 2026-11-12; Lewiner option 2026-12-21.
 #pragma once
 
 #include <array>
@@ -73,13 +75,30 @@ struct ScalarGrid {
     }
 };
 
+enum class MarchingCubesMethod {
+    // Bourke's table without an ambiguity test: on an ambiguous face (two diagonal inside
+    // corners) the inside corners always stay apart, so 1-2 voxel thin material tends to fall
+    // apart into pieces along the diagonals.
+    classic,
+    // The same table with the roles swapped: inside corners of an ambiguous face are always
+    // joined (the other extreme; diagnostic option).
+    classic_join_inside,
+    // Lewiner et al. 2003 (port of scikit-image's _marching_cubes_lewiner, BSD-3): face and
+    // interior ambiguities resolved with the asymptotic decider, topologically consistent.
+    lewiner,
+};
+
 struct MarchingCubesOptions {
+    // Compared with the value as seen with inside below the level: v for inside_positive=false,
+    // -v for inside_positive=true (an occupancy that is 1 inside and 0 outside uses -0.5).
     float iso_level = 0.f;
-    // TripoSG's decoder emits -SDF (positive inside). With inside_positive=true the
-    // emitted triangles face outward for such a field; false for a plain SDF (negative inside).
+    // With inside_positive=true the emitted triangles face outward for a field that is
+    // positive inside (e.g. occupancy, Hunyuan3D); false for a plain SDF (negative inside,
+    // e.g. the TripoSG decoder output, see config.hpp VaeConfig).
     bool inside_positive = true;
     // Merge coincident vertices on shared edges (true gives an indexed, closed mesh).
     bool weld = true;
+    MarchingCubesMethod method = MarchingCubesMethod::classic;
 };
 
 // Extracts the iso-surface. Vertices are placed by linear interpolation along cube
@@ -95,5 +114,9 @@ double signed_volume(const Mesh& mesh);
 
 // Axis-aligned bounding box; returns false for an empty mesh.
 bool bounding_box(const Mesh& mesh, float out_min[3], float out_max[3]);
+
+// Connected components (faces joined through shared vertex indices): face count per
+// component, largest first. Empty for a mesh without faces.
+std::vector<std::size_t> component_sizes(const Mesh& mesh);
 
 }  // namespace gufo::triposg

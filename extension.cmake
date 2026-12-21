@@ -60,6 +60,7 @@ gufo_extension_target(
   SOURCES
     src/core/mesh/print_ready.cpp
     src/models/triposg/marching_cubes.cpp
+    src/models/triposg/marching_cubes_lewiner.cpp
   LINK_LIBRARIES
     gufo_ext_runtime
     Threads::Threads
