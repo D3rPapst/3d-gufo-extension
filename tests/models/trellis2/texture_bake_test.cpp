@@ -53,6 +53,40 @@ int main() {
         Expect(in_range, "uv in [0, 1]");
         Expect(src_ok, "source indices map to the input vertices");
         Expect(uvm.atlas_width > 0 && uvm.atlas_height > 0, "atlas has a size (" + std::to_string(uvm.atlas_width) + "x" + std::to_string(uvm.atlas_height) + ")");
+        // normals across the seams: fully smooth -> all copies of a corner share one normal; with a
+        // 60 degree crease the cube edges stay hard (each copy keeps its face direction)
+        // (cube with one copy of every corner per side, as a per-side unwrap would give)
+        tr::Mesh split;
+        std::vector<std::uint32_t> src;
+        for (const auto& f : cube.faces) {
+            std::array<std::uint32_t, 3> g{};
+            for (int k = 0; k < 3; ++k) {
+                const std::uint32_t v = f[static_cast<std::size_t>(k)];
+                std::uint32_t id = static_cast<std::uint32_t>(split.vertices.size());
+                // reuse the copy of v on the same side (same face pair: faces 2s and 2s + 1)
+                const std::size_t side = static_cast<std::size_t>(&f - cube.faces.data()) / 2;
+                for (std::uint32_t q = 0; q < split.vertices.size(); ++q)
+                    if (src[q] == v && q / 4 == side) { id = q; break; }
+                if (id == split.vertices.size()) {
+                    while (split.vertices.size() < side * 4) { split.vertices.push_back({0, 0, 0}); src.push_back(UINT32_MAX); }
+                    split.vertices.push_back(cube.vertices[v]);
+                    src.push_back(v);
+                }
+                g[static_cast<std::size_t>(k)] = id;
+            }
+            split.faces.push_back(g);
+        }
+        const std::vector<tr::MeshVertex> smooth = tr::vertex_normals_welded(split, src, 180.f);
+        const std::vector<tr::MeshVertex> hard = tr::vertex_normals_welded(split, src, 60.f);
+        bool same = true, axis = true;
+        Expect(split.vertices.size() == 24, "split cube has 24 vertices (" + std::to_string(split.vertices.size()) + ")");
+        for (std::size_t i = 0; i < split.vertices.size(); ++i)
+            for (std::size_t j = 0; j < split.vertices.size(); ++j)
+                if (src[i] == src[j])
+                    same = same && std::fabs(smooth[i].x - smooth[j].x) < 1e-6f && std::fabs(smooth[i].y - smooth[j].y) < 1e-6f && std::fabs(smooth[i].z - smooth[j].z) < 1e-6f;
+        for (const auto& n : hard) axis = axis && std::max({std::fabs(n.x), std::fabs(n.y), std::fabs(n.z)}) > 0.999f;
+        Expect(same, "smooth welded normals are equal on all seam copies");
+        Expect(axis, "60 degree crease keeps the cube faces flat");
         std::cout << "atlas " << uvm.atlas_width << "x" << uvm.atlas_height << ", " << uvm.charts << " charts\n";
     }
 
