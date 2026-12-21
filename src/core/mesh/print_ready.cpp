@@ -893,6 +893,7 @@ bool make_print_ready(const PrintMesh& source, const PrintOptions& o, PrintResul
         triposg::MarchingCubesOptions mo;
         mo.inside_positive = true;   // 1 inside: the field is negated, so the iso level is -0.5
         mo.iso_level = -0.5f;
+        mo.method = o.lewiner ? triposg::MarchingCubesMethod::lewiner : triposg::MarchingCubesMethod::classic;
         triposg::Mesh mc = triposg::marching_cubes(sg, mo);
         std::vector<float>().swap(field);
         mem.sub(zd.size() * 4);
