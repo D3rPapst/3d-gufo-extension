@@ -512,6 +512,8 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
              std::to_string(surface->reach_cells()) + " cells, " + std::to_string(seconds_since(t_proj)) + " s");
     }
     const MeshStats ms = mesh_stats(to_y_up(mesh));   // topology of the closed mesh, before seam duplication
+    float metallic_k = std::clamp(o.metallic_scale, 0.f, 1.f);
+    if (const char* ms = std::getenv("GUFO_TRELLIS2_METALLIC_SCALE")) metallic_k = std::clamp(static_cast<float>(std::atof(ms)), 0.f, 1.f);
     UvMesh uvm;
     BakedTextures baked;
     bool textured = false;
@@ -530,12 +532,10 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
             result->projected_texels = baked.projected_texels;
             result->texel_mean_attrs = {baked.mean_base_color[0], baked.mean_base_color[1], baked.mean_base_color[2], baked.mean_metallic,
                                         baked.mean_roughness};
-            // Optional metallic scale (GUFO_TRELLIS2_METALLIC_SCALE, default 1 = the model's value as the original).
-            if (const char* ms = std::getenv("GUFO_TRELLIS2_METALLIC_SCALE")) {
-                const float k = std::clamp(static_cast<float>(std::atof(ms)), 0.f, 1.f);
+            // Metallic scale (request metallic_scale, GUFO_TRELLIS2_METALLIC_SCALE; 1 = the model's value as the original).
+            if (metallic_k < 1.f)
                 for (std::size_t t = 2; t < baked.metallic_roughness.size(); t += 3)
-                    baked.metallic_roughness[t] = static_cast<std::uint8_t>(std::lround(baked.metallic_roughness[t] * k));
-            }
+                    baked.metallic_roughness[t] = static_cast<std::uint8_t>(std::lround(baked.metallic_roughness[t] * metallic_k));
             char buf[400];
             std::snprintf(buf, sizeof buf,
                           "bake: %d px, %zu charts, coverage %.3f, covered %zu, projected %zu, nearest-voxel %zu, unsampled %zu; mean base colour "
@@ -581,7 +581,7 @@ bool Pipeline::Generate(const std::vector<ImageView>& views, const GenerateOptio
         go.metallic_roughness_png = &mr_png;
     } else if (!colours.empty()) {
         go.vertex_colors = &colours;
-        go.metallic_factor = metallic;
+        go.metallic_factor = metallic * metallic_k;
         go.roughness_factor = roughness;
     }
     result->glb = write_glb(mesh, go);

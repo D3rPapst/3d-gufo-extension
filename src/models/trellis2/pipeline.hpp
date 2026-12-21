@@ -42,7 +42,8 @@ struct GenerateOptions {
     int preview_size = 384;
     bool texture = false;       // stage 8: texture flow + decoder -> vertex colours
     int texture_size = 0;       // stage 9: > 0 bakes PBR textures of this size (UV unwrap), 0 = vertex colours
-    bool keep_mesh = false;     // hand the exported mesh (Y up, vertex colours) back in GenerateResult::mesh
+    bool keep_mesh = false;
+    float metallic_scale = 1.f;   // factor on the predicted metallic (GUFO_TRELLIS2_METALLIC_SCALE overrides)     // hand the exported mesh (Y up, vertex colours) back in GenerateResult::mesh
 };
 
 struct GenerateResult {
