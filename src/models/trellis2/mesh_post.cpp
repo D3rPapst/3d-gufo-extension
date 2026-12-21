@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <limits>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -191,6 +193,21 @@ Mesh decimate_mesh(const Mesh& mesh, std::size_t target_faces) {
     tm.faces = mesh.faces;
     triposg::DecimateOptions d;
     d.target_faces = target_faces;
+    // The original export simplifies with CuMesh (simplify_step: memoryless quadric + 1e-2 * edge
+    // length^2 + 1e-3 * skinny * edge length^2). With the classic accumulated quadric smooth
+    // parts (head, trouser legs, back) end as a few large flat triangles while the hair keeps
+    // the budget. The same cost here, with a ten times stronger length term (0.1): measured on
+    // a real 512 figure (2.48 M -> 200 k faces) the largest 10 % of the triangles cover 25 % of the
+    // area instead of 49 % (classic) / 47 % (CuMesh weight), at the same face normal error.
+    // GUFO_TRELLIS2_DECIMATE=classic restores the old decimation.
+    const char* mode = std::getenv("GUFO_TRELLIS2_DECIMATE");
+    if (!(mode != nullptr && std::string(mode) == "classic")) {
+        d.memoryless = true;
+        d.edge_length_weight = 1e-1;
+        d.skinny_weight = 1e-3;
+        // GUFO_TRELLIS2_DECIMATE_LENGTH: weight of the edge length term (default 0.1; CuMesh 0.01)
+        if (const char* w = std::getenv("GUFO_TRELLIS2_DECIMATE_LENGTH")) d.edge_length_weight = std::max(0.0, std::atof(w));
+    }
     const triposg::Mesh out = triposg::compact(triposg::decimate(tm, d));
     Mesh result;
     result.vertices.reserve(out.vertices.size());
