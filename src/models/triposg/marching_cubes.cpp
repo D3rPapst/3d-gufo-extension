@@ -2,12 +2,16 @@
 // Table layout follows the public-domain tables published by Paul Bourke
 // ("Polygonising a scalar field", 1994); edge crossings are derived from the
 // corner signs so only the triangle table is stored.
+// The Lewiner variant lives in marching_cubes_lewiner.cpp.
 // AI-assisted (Claude Code), 2026-11-12.
 #include "marching_cubes.hpp"
+#include "marching_cubes_lewiner.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <numeric>
 #include <unordered_map>
 
 namespace gufo::triposg {
@@ -309,11 +313,15 @@ inline EdgeKey make_edge_key(std::size_t ix, std::size_t iy, std::size_t iz, int
 Mesh marching_cubes(const ScalarGrid& grid, const MarchingCubesOptions& options) {
     Mesh mesh;
     if ((grid.values == nullptr && grid.half_values == nullptr) || grid.nx < 2 || grid.ny < 2 || grid.nz < 2) return mesh;
+    if (options.method == MarchingCubesMethod::lewiner) return detail::marching_cubes_lewiner(grid, options);
 
-    const float iso = options.iso_level;
     // Bourke's table assumes bit i set when corner i is "inside" (value below iso).
     // A field that is positive inside is equivalent to a negated plain SDF.
-    const float sign = options.inside_positive ? -1.f : 1.f;
+    // classic_join_inside hands the table the complement (bit = outside corner): the table
+    // then separates the outside corners of an ambiguous face and joins the inside ones.
+    const bool join_inside = options.method == MarchingCubesMethod::classic_join_inside;
+    const float sign = (options.inside_positive ? -1.f : 1.f) * (join_inside ? -1.f : 1.f);
+    const float iso = join_inside ? -options.iso_level : options.iso_level;
 
     float step[3];
     const std::size_t n[3] = {grid.nx, grid.ny, grid.nz};
@@ -377,7 +385,9 @@ Mesh marching_cubes(const ScalarGrid& grid, const MarchingCubesOptions& options)
                     if (a == b || b == c || a == c) continue;  // degenerate (t clamped onto a corner)
                     // The table winds clockwise seen from outside for "inside = below iso";
                     // swap to counter-clockwise (outward normals, positive signed volume).
-                    mesh.faces.push_back({a, c, b});
+                    // With the complement the table's inside is our outside: keep its order.
+                    if (join_inside) mesh.faces.push_back({a, b, c});
+                    else mesh.faces.push_back({a, c, b});
                 }
             }
         }
@@ -430,6 +440,30 @@ bool bounding_box(const Mesh& mesh, float out_min[3], float out_max[3]) {
         out_min[2] = std::min(out_min[2], v.z); out_max[2] = std::max(out_max[2], v.z);
     }
     return true;
+}
+
+std::vector<std::size_t> component_sizes(const Mesh& mesh) {
+    std::vector<std::uint32_t> parent(mesh.vertices.size());
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto find = [&](std::uint32_t v) {
+        while (parent[v] != v) {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        return v;
+    };
+    for (const auto& f : mesh.faces)
+        for (int k = 1; k < 3; ++k) {
+            const std::uint32_t a = find(f[0]), b = find(f[static_cast<std::size_t>(k)]);
+            if (a != b) parent[std::max(a, b)] = std::min(a, b);
+        }
+    std::unordered_map<std::uint32_t, std::size_t> faces_of_root;
+    for (const auto& f : mesh.faces) ++faces_of_root[find(f[0])];
+    std::vector<std::size_t> sizes;
+    sizes.reserve(faces_of_root.size());
+    for (const auto& [root, count] : faces_of_root) sizes.push_back(count);
+    std::sort(sizes.begin(), sizes.end(), std::greater<std::size_t>());
+    return sizes;
 }
 
 }  // namespace gufo::triposg

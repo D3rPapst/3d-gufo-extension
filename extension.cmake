@@ -61,6 +61,7 @@ gufo_extension_target(
     src/core/mesh/print_ready.cpp
     src/core/image/alpha_islands.cpp
     src/models/triposg/marching_cubes.cpp
+    src/models/triposg/marching_cubes_lewiner.cpp
   LINK_LIBRARIES
     gufo_ext_runtime
     Threads::Threads
