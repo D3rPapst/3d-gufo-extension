@@ -180,6 +180,14 @@ void SaturatedCascadeTest() {
     float lo[3], hi[3];
     tp::bounding_box(mesh, lo, hi);
     Expect(lo[0] < -0.8f && hi[0] > 0.8f && lo[1] < -0.69f && hi[1] > 0.59f, "rod and plate are in the mesh");
+    // Hunyuan3D extracts with Lewiner (as the original): same parts, closed, outward.
+    mo.method = tp::MarchingCubesMethod::lewiner;
+    const tp::Mesh lw = tp::marching_cubes(g, mo);
+    tp::bounding_box(lw, lo, hi);
+    Expect(lo[0] < -0.8f && hi[0] > 0.8f && lo[1] < -0.69f && hi[1] > 0.59f, "lewiner: rod and plate are in the mesh");
+    Expect(tp::count_open_edges(lw) == 0 && tp::signed_volume(lw) > 0, "lewiner saturated field: closed, outward");
+    Expect(tp::component_sizes(lw).size() <= tp::component_sizes(mesh).size(), "lewiner saturated field: no more parts than classic");
+    std::cout << "saturated field parts: classic " << tp::component_sizes(mesh).size() << ", lewiner " << tp::component_sizes(lw).size() << '\n';
 }
 
 // |sigmoid(v) * 2 - 1| < 1 in FP16 keeps about -9.01 < v < 8.32 (half rounding of v, of the
