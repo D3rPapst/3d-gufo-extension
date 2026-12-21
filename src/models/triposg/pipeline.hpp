@@ -20,7 +20,7 @@ struct GenerateOptions {
     int steps = 50;
     float guidance = 7.f;
     std::uint64_t seed = 42;
-    int resolution = 512;      // final grid: 256 or 512 (coarse level is 256)
+    int resolution = 512;      // final grid: 256, 512 or 1024 (coarse level 256; 1024 adds a blockwise band level)
     int max_faces = 200000;    // 0 = no decimation (the original never decimates); keeps the parts
     bool preview = true;       // render preview.png (three views)
     int preview_size = 384;

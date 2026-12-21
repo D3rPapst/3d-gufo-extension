@@ -9,7 +9,7 @@ background remover (RMBG, non-commercial) is not needed and not included.
 (merged with 2.1 as `feat/triposg-21`). The router side is in 2.1.0: `/v1/3d/generations`
 wraps a `gufo serve objekt` worker as a job (see [server.md](../internal/server.md)).
 
-`POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512,
+`POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512|1024,
 max_faces}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
 `.../content` the GLB, `.../preview` a three-view PNG. The router stores `model.glb`,
 `preview.png` and `response.json` in the job and reports the capability `image_to_3d`.
@@ -76,8 +76,28 @@ hems) stay attached. Up to 0.3.0 the band was `|logit| < 1` widened by one voxel
 table was used, which broke thin parts into many loose pieces. `max_faces` (default 200 000,
 0 = off, the original never decimates) uses edge collapses that keep every part.
 
-The worker log prints one line per object: `triposg: geometry band=… dilate=… mc=… queries=…
-faces=… components=… largest=…`. Diagnostic switches (worker environment, for A/B runs only):
-`GUFO_TRIPOSG_BAND=logit1` (old band), `GUFO_TRIPOSG_DILATE=<n>`,
-`GUFO_TRIPOSG_MC=classic|join|lewiner`, `GUFO_TRIPOSG_DENSE=1` (whole 512³ grid without band, about
-eight times the decode time).
+**Resolution 1024.** Parts thinner than about one lattice spacing (rolled trouser hems, jacket
+flaps) lose their inside samples and tear open at 512, whatever the marching cubes table: a
+sheet 0.5 voxels thick is 60-70 % see-through at 512 and 0-2 % at the doubled lattice (CPU
+study in `tests/models/triposg/thin_sheet_test.cpp`). `resolution: 1024` adds a third band level
+(512 -> 1023 points per axis) that is queried and meshed block by block (`sdf_refine.hpp`), so no
+1024³ grid is held: host memory stays around 0.5-1 GB plus the mesh (a few million faces before
+decimation); the decoder sees about 2-3 times the queries of 512.
+
+**Dual marching cubes and the flash path.** The original's default (`use_flash_decoder=True`) is
+`flash_extract_geometry`: 64 -> 127 -> 253 -> 505 points per axis, each level querying only the
+points near the previous surface, the rest left NaN, then dual marching cubes (diso `DiffDMC`).
+gufo has both natively: `dual_marching_cubes.hpp` (written from Nielson's paper: one vertex per
+surface patch of a cell, faces resolved with the asymptotic decider, NaN cells skipped; the mesh
+is closed but, as Nielson's DMC, not always manifold) and `extract_flash_grid`.
+
+The worker log prints one line per object: `triposg: geometry path=… res=… band=… dilate=… mc=…
+queries=… faces=… components=… largest=… open_edges=… skipped_quads=…`. Diagnostic switches
+(worker environment, for A/B runs only): `GUFO_TRIPOSG_BAND=logit1` (old band),
+`GUFO_TRIPOSG_DILATE=<n>`, `GUFO_TRIPOSG_MC=classic|join|lewiner|dmc`, `GUFO_TRIPOSG_DENSE=1` (whole
+final grid without band: about eight times the decode time at 512, 1.07 G queries at 1024),
+`GUFO_TRIPOSG_PATH=flash` (the original's flash path with DMC), `GUFO_TRIPOSG_RES=256|512|1024`
+(overrides the request), `GUFO_TRIPOSG_ISO=<level>` (surface at that decoder value; positive
+thickens), `GUFO_TRIPOSG_DUMP="x0,y0,z0,x1,y1,z1[,step]"` (several boxes separated by `;`) with
+`GUFO_TRIPOSG_DUMP_DIR`: writes the raw decoder field in each box as `triposg_field_<k>.npy`
+(float32, negative inside) plus a JSON with origin and step, for offline analysis.
