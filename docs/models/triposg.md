@@ -9,7 +9,7 @@ background remover (RMBG, non-commercial) is not needed and not included.
 (merged with 2.1 as `feat/triposg-21`). The router side is in 2.1.0: `/v1/3d/generations`
 wraps a `gufo serve objekt` worker as a job (see [server.md](../internal/server.md)).
 
-`POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512|1024,
+`POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512|1024|1536|2048,
 max_faces}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
 `.../content` the GLB, `.../preview` a three-view PNG. The router stores `model.glb`,
 `preview.png` and `response.json` in the job and reports the capability `image_to_3d`.
@@ -82,7 +82,9 @@ sheet 0.5 voxels thick is 60-70 % see-through at 512 and 0-2 % at the doubled la
 study in `tests/models/triposg/thin_sheet_test.cpp`). `resolution: 1024` adds a third band level
 (512 -> 1023 points per axis) that is queried and meshed block by block (`sdf_refine.hpp`), so no
 1024³ grid is held: host memory stays around 0.5-1 GB plus the mesh (a few million faces before
-decimation); the decoder sees about 2-3 times the queries of 512.
+decimation); the decoder sees about 2-3 times the queries of 512. `1536` and `2048` use the
+same step with 3 or 4 fine cells per 512 cell (1534 / 2045 points per axis): about 2.3 / 4 times
+the queries and faces of 1024 (all band cells of the 512 grid are refined at the finer factor).
 
 **Dual marching cubes and the flash path.** The original's default (`use_flash_decoder=True`) is
 `flash_extract_geometry`: 64 -> 127 -> 253 -> 505 points per axis, each level querying only the

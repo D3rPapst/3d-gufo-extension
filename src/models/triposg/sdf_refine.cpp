@@ -215,7 +215,8 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
         return false;
     }
     const std::size_t m = nc - 1;           // coarse cells per axis
-    const std::size_t nf = 2 * m + 1;       // fine points per axis
+    const long K = std::max(2, o.factor);   // fine cells per coarse cell
+    const std::size_t nf = static_cast<std::size_t>(K) * m + 1;  // fine points per axis
     st.fine_points = nf;
     const float b = o.bounds;
     auto cval = [&](std::size_t x, std::size_t y, std::size_t z) { return ScalarGrid::half_to_float(coarse[idx3(nc, x, y, z)]); };
@@ -257,8 +258,8 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
         long cl[3][2];
         int cn[3];
         for (int a = 0; a < 3; ++a) {
-            if (f[a] % 2 == 0) { cl[a][0] = f[a] / 2 - 1; cl[a][1] = f[a] / 2; cn[a] = 2; }
-            else { cl[a][0] = (f[a] - 1) / 2; cn[a] = 1; }
+            if (f[a] % K == 0) { cl[a][0] = f[a] / K - 1; cl[a][1] = f[a] / K; cn[a] = 2; }
+            else { cl[a][0] = f[a] / K; cn[a] = 1; }
         }
         for (int i = 0; i < cn[0]; ++i)
             for (int j = 0; j < cn[1]; ++j)
@@ -267,11 +268,23 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
         return false;
     };
     auto interp = [&](long fx, long fy, long fz) -> float {
-        const std::size_t x0 = static_cast<std::size_t>(fx / 2), x1 = static_cast<std::size_t>((fx + 1) / 2);
-        const std::size_t y0 = static_cast<std::size_t>(fy / 2), y1 = static_cast<std::size_t>((fy + 1) / 2);
-        const std::size_t z0 = static_cast<std::size_t>(fz / 2), z1 = static_cast<std::size_t>((fz + 1) / 2);
-        return 0.125f * (cval(x0, y0, z0) + cval(x1, y0, z0) + cval(x0, y1, z0) + cval(x1, y1, z0) + cval(x0, y0, z1) +
-                         cval(x1, y0, z1) + cval(x0, y1, z1) + cval(x1, y1, z1));
+        const long f[3] = {fx, fy, fz};
+        std::size_t i0[3], i1[3];
+        float t[3];
+        for (int a = 0; a < 3; ++a) {
+            i0[a] = static_cast<std::size_t>(f[a] / K);
+            const long r = f[a] % K;
+            i1[a] = r ? i0[a] + 1 : i0[a];
+            t[a] = static_cast<float>(r) / static_cast<float>(K);
+        }
+        float v = 0.f;
+        for (int c = 0; c < 8; ++c) {
+            const int bx = c & 1, by = (c >> 1) & 1, bz = (c >> 2) & 1;
+            const float w = (bx ? t[0] : 1 - t[0]) * (by ? t[1] : 1 - t[1]) * (bz ? t[2] : 1 - t[2]);
+            if (w == 0.f) continue;
+            v += w * cval(bx ? i1[0] : i0[0], by ? i1[1] : i0[1], bz ? i1[2] : i0[2]);
+        }
+        return v;
     };
 
     const bool dmc = o.method == SurfaceMethod::dmc;
@@ -291,7 +304,7 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
               : o.method == SurfaceMethod::mc_join    ? MarchingCubesMethod::classic_join_inside
                                                       : MarchingCubesMethod::lewiner;
 
-    const long B = std::max(1, o.block_cells);
+    const long B = o.block_cells > 0 ? o.block_cells : std::max(4L, 32 / K);
     const long nb = (static_cast<long>(m) + B - 1) / B;
     st.blocks = static_cast<std::size_t>(nb * nb * nb);
     std::vector<PendingBlock> pending;
@@ -320,8 +333,8 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
             for (int a = 0; a < 3; ++a) {
                 view.origin[a] = pb.lo[a];
                 view.size[a] = pb.size[a];
-                elo[a] = 2 * pb.c0[a];
-                ehi[a] = pb.c1[a] >= static_cast<long>(m) ? nfl : 2 * pb.c1[a];
+                elo[a] = K * pb.c0[a];
+                ehi[a] = pb.c1[a] >= static_cast<long>(m) ? nfl : K * pb.c1[a];
             }
             builder.add_block(view, elo, ehi);
         } else {
@@ -392,8 +405,8 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                     continue;
                 }
                 for (int a = 0; a < 3; ++a) {
-                    pb.lo[a] = dmc ? std::max(0L, 2 * pb.c0[a] - 1) : 2 * pb.c0[a];
-                    const long hi = std::min(nfl - 1, 2 * pb.c1[a]);
+                    pb.lo[a] = dmc ? std::max(0L, K * pb.c0[a] - 1) : K * pb.c0[a];
+                    const long hi = std::min(nfl - 1, K * pb.c1[a]);
                     pb.size[a] = hi - pb.lo[a] + 1;
                 }
                 pb.offset = points.size() / 3;
