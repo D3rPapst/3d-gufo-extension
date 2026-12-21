@@ -232,6 +232,63 @@ void BlockwiseMatchesDenseTest(int factor) {
     }
 }
 
+// The GPU decoder may return slightly different values for the same point in batches of another
+// size. Simulated here with an offset that changes on every call: every fine point must be decoded
+// exactly once (block seams shared), so the mesh stays closed and DMC skips no quad.
+void BlockSeamConsistencyTest() {
+    const int nc = 33;
+    const float b = 1.f;
+    auto field = [](float x, float y, float z) {
+        const float s1 = std::sqrt((x - 0.3f) * (x - 0.3f) + y * y + z * z) - 0.35f;
+        const float s2 = std::sqrt((x + 0.35f) * (x + 0.35f) + (y - 0.1f) * (y - 0.1f) + z * z) - 0.3f;
+        const float bar = std::max(std::fabs(y) - 0.03f, std::max(std::fabs(z) - 0.05f, std::fabs(x) - 0.5f));
+        return 10.f * std::min({s1, s2, bar});
+    };
+    const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
+    std::vector<std::uint16_t> half(coarse.size());
+    for (std::size_t i = 0; i < coarse.size(); ++i) half[i] = tp::ScalarGrid::float_to_half(coarse[i]);
+    for (int factor : {2, 3})
+        for (bool dense : {false, true})
+            for (auto method : {tp::SurfaceMethod::mc_lewiner, tp::SurfaceMethod::dmc}) {
+                int call = 0;
+                std::unordered_map<std::uint64_t, int> seen;
+                std::size_t dup = 0;
+                const tp::SdfQuery q = [&](const float* p, int n, std::vector<float>* out, std::string*) {
+                    ++call;
+                    const float offset = 0.4f * std::sin(1.7f * static_cast<float>(call));
+                    out->resize(static_cast<std::size_t>(n));
+                    for (int i = 0; i < n; ++i) {
+                        const float x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
+                        (*out)[static_cast<std::size_t>(i)] = field(x, y, z) + offset;
+                        const std::uint64_t key = (static_cast<std::uint64_t>(std::lround((x + 1) * 4096)) << 42) |
+                                                  (static_cast<std::uint64_t>(std::lround((y + 1) * 4096)) << 21) |
+                                                  static_cast<std::uint64_t>(std::lround((z + 1) * 4096));
+                        if (++seen[key] > 1) ++dup;
+                    }
+                    return true;
+                };
+                tp::RefineOptions ro;
+                ro.bounds = b;
+                ro.band_test = tp::SdfBandTest::abs_value;
+                ro.band = 1.5f;
+                ro.block_cells = 4;
+                ro.batch_points = 700;  // many batches, seams cross batches
+                ro.method = method;
+                ro.factor = factor;
+                ro.dense = dense;
+                tp::Mesh m;
+                tp::RefineStats st;
+                std::string error;
+                const std::string name = std::string(method == tp::SurfaceMethod::dmc ? "dmc" : "lewiner") + " x" + std::to_string(factor) +
+                                         (dense ? " dense" : " band");
+                Expect(tp::refine_mesh_blockwise(q, half.data(), nc, ro, &m, &st, &error), "seam test ok " + error);
+                Expect(dup == 0, "seam " + name + ": every point decoded once (" + std::to_string(dup) + " twice)");
+                Expect(st.skipped_quads == 0, "seam " + name + ": no skipped quads (" + std::to_string(st.skipped_quads) + ")");
+                Expect(tp::count_open_edges(m) == 0, "seam " + name + ": closed (" + std::to_string(tp::count_open_edges(m)) + " open)");
+                Expect(call > 10, "seam " + name + ": many query calls");
+            }
+}
+
 void FlashGridTest() {
     std::size_t calls = 0;
     tp::FlashGridOptions fo;
@@ -473,6 +530,7 @@ int main() {
     DmcRandomTest();
     DmcNanTest();
     for (int factor : {2, 3, 4}) BlockwiseMatchesDenseTest(factor);
+    BlockSeamConsistencyTest();
     FlashGridTest();
     ThinSheetStudy();
     if (failures) {
