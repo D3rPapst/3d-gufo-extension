@@ -185,12 +185,13 @@ HoleFillStats fill_holes(Mesh* mesh, float max_perimeter) {
     return st;
 }
 
-Mesh decimate_mesh(const Mesh& mesh, std::size_t target_faces) {
+Mesh decimate_mesh(Mesh mesh, std::size_t target_faces) {
     if (target_faces == 0 || mesh.faces.size() <= target_faces) return mesh;
     triposg::Mesh tm;
     tm.vertices.reserve(mesh.vertices.size());
     for (const auto& v : mesh.vertices) tm.vertices.push_back({v.x, v.y, v.z});
-    tm.faces = mesh.faces;
+    tm.faces = std::move(mesh.faces);
+    mesh = Mesh();   // host RAM: only the working copy stays
     triposg::DecimateOptions d;
     d.target_faces = target_faces;
     // The original export simplifies with CuMesh (simplify_step: memoryless quadric + 1e-2 * edge

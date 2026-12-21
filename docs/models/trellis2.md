@@ -71,7 +71,12 @@ classic accumulated quadric (2.2.31) smooth parts such as the head or the trouse
 few large flat triangles while the hair kept the budget. Measured on a real 512 figure (2.48 M
 remeshed faces -> 200 k): share of the area covered by the largest 10 % of the triangles 48.9 %
 (classic) -> 25.1 %, longest edge 59 -> 24 cells of 1/1024, face normal error against the dense
-surface unchanged (4.1-4.2 degrees area-weighted); about 1.6 times the decimation time.
+surface unchanged (4.1-4.2 degrees area-weighted). The memoryless cost needs no per-vertex
+quadrics, candidates are built once per edge without a global edge set and costed in parallel:
+11.6 M faces (1024 remesh) -> 500 k in 130 s, peak 2.3 GB for the whole test process (classic
+accumulated quadric with edge set: 178 s, 3.3 GB). A 1536 remesh (`GUFO_TRELLIS2_REMESH_MAX_RES=0`,
+about 27 M faces) needs roughly twice that; keep the default cap 1024 on machines with little
+free host RAM.
 Note that the decoder surface itself is faceted in places (flat patches on the head, also in the
 raw dual-grid mesh); the decimation does not add these.
 
