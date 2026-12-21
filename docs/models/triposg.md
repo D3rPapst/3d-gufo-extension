@@ -62,3 +62,22 @@ router-idle-seconds = 900
 
 Strix Halo, 64 GB: GPU 1.6 GB after loading, 6.7 GB peak; host RAM 3.9 GB; about 116 s per
 object at resolution 512 (12 Nov 2026).
+
+## Geometry extraction
+
+As the original's `hierarchical_extract_geometry`: the decoder is queried on a dense 256³
+grid; every lattice point with `|sigmoid(logit) * 2 - 1| < 1` in FP16 (about
+`-9.01 < logit < 8.32`, FP16 saturates the sigmoid) or a sign change marks its voxels, the band
+is widened by two coarse voxels and re-queried at 512³ (everything else is interpolated). The
+surface comes from Lewiner marching cubes (a port of scikit-image's
+`marching_cubes(method="lewiner")`, BSD-3), which resolves ambiguous faces by the saddle value
+instead of always separating the inside corners, so one- or two-voxel thin parts (hair strands,
+hems) stay attached. Up to 0.3.0 the band was `|logit| < 1` widened by one voxel and the classic
+table was used, which broke thin parts into many loose pieces. `max_faces` (default 200 000,
+0 = off, the original never decimates) uses edge collapses that keep every part.
+
+The worker log prints one line per object: `triposg: geometry band=… dilate=… mc=… queries=…
+faces=… components=… largest=…`. Diagnostic switches (worker environment, for A/B runs only):
+`GUFO_TRIPOSG_BAND=logit1` (old band), `GUFO_TRIPOSG_DILATE=<n>`,
+`GUFO_TRIPOSG_MC=classic|join|lewiner`, `GUFO_TRIPOSG_DENSE=1` (whole 512³ grid without band, about
+eight times the decode time).
