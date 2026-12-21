@@ -3,6 +3,7 @@
 // AI-assisted (Claude Code), 2026-11-12.
 #include "src/models/trellis2/glb_writer.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -75,6 +76,47 @@ std::vector<MeshVertex> vertex_normals(const Mesh& mesh) {
     return normals;
 }
 
+std::vector<MeshVertex> vertex_normals_welded(const Mesh& mesh, const std::vector<std::uint32_t>& source, float crease_deg) {
+    const std::size_t V = mesh.vertices.size(), F = mesh.faces.size();
+    if (source.size() != V) return vertex_normals(mesh);
+    std::uint32_t W = 0;
+    for (auto s : source) W = std::max(W, s + 1);
+    // area-weighted face normals and unit face normals
+    std::vector<MeshVertex> fn(F), fu(F);
+    for (std::size_t f = 0; f < F; ++f) {
+        const MeshVertex& a = mesh.vertices[mesh.faces[f][0]];
+        const MeshVertex& b = mesh.vertices[mesh.faces[f][1]];
+        const MeshVertex& c = mesh.vertices[mesh.faces[f][2]];
+        const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        fn[f] = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+        const float len = std::sqrt(fn[f].x * fn[f].x + fn[f].y * fn[f].y + fn[f].z * fn[f].z);
+        fu[f] = len > 0.f ? MeshVertex{fn[f].x / len, fn[f].y / len, fn[f].z / len} : MeshVertex{0.f, 0.f, 0.f};
+    }
+    // faces per welded vertex (CSR)
+    std::vector<std::uint32_t> start(static_cast<std::size_t>(W) + 1, 0), list(F * 3);
+    for (const auto& f : mesh.faces) for (auto v : f) ++start[source[v] + 1];
+    for (std::size_t w = 0; w < W; ++w) start[w + 1] += start[w];
+    std::vector<std::uint32_t> fill(start.begin(), start.end() - 1);
+    for (std::size_t f = 0; f < F; ++f) for (auto v : mesh.faces[f]) list[fill[source[v]]++] = static_cast<std::uint32_t>(f);
+    // reference direction per vertex: its own faces
+    std::vector<MeshVertex> ref = vertex_normals(mesh);
+    const bool all = crease_deg >= 180.f;
+    const float cos_limit = std::cos(crease_deg * 3.14159265f / 180.f);
+    std::vector<MeshVertex> out(V, MeshVertex{0.f, 0.f, 0.f});
+    for (std::size_t i = 0; i < V; ++i) {
+        const std::uint32_t w = source[i];
+        MeshVertex n{0.f, 0.f, 0.f};
+        for (std::uint32_t k = start[w]; k < start[w + 1]; ++k) {
+            const std::uint32_t f = list[k];
+            if (!all && fu[f].x * ref[i].x + fu[f].y * ref[i].y + fu[f].z * ref[i].z < cos_limit) continue;
+            n.x += fn[f].x; n.y += fn[f].y; n.z += fn[f].z;
+        }
+        const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+        out[i] = len > 0.f ? MeshVertex{n.x / len, n.y / len, n.z / len} : ref[i];
+    }
+    return out;
+}
+
 std::vector<std::uint8_t> write_glb(const Mesh& mesh, const GlbWriteOptions& options) {
     using gufo::json::Value;
 
@@ -101,7 +143,9 @@ std::vector<std::uint8_t> write_glb(const Mesh& mesh, const GlbWriteOptions& opt
     std::size_t normals_offset = 0, normals_bytes = 0;
     if (options.write_normals) {
         normals_offset = bin.size();
-        for (const auto& n : vertex_normals(mesh)) { put_f32(bin, n.x); put_f32(bin, n.y); put_f32(bin, n.z); }
+        const bool given = options.normals != nullptr && options.normals->size() == mesh.vertices.size();
+        const std::vector<MeshVertex> own = given ? std::vector<MeshVertex>{} : vertex_normals(mesh);
+        for (const auto& n : given ? *options.normals : own) { put_f32(bin, n.x); put_f32(bin, n.y); put_f32(bin, n.z); }
         normals_bytes = bin.size() - normals_offset;
     }
 

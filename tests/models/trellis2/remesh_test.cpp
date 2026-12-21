@@ -4,19 +4,24 @@
 // and edge-manifold, wound outwards; cavities are filled (one shell instead of an inner offset
 // shell). With GUFO3D_TRELLIS2_MESH_DUMP=<file> (GTRM dump, see remesh.hpp or
 // tools/trellis2/glb_to_dump.py) a real TRELLIS.2 mesh is remeshed at
-// GUFO3D_TRELLIS2_REMESH_RES (default 512) and decimated to GUFO3D_TRELLIS2_MAX_FACES (default
+// GUFO3D_TRELLIS2_REMESH_RES (default 512; GUFO3D_TRELLIS2_DENSE_OUT=<file> writes that mesh) and
+// decimated to GUFO3D_TRELLIS2_MAX_FACES (default
 // 500000), and both stages must have 0 open and 0 non-manifold edges;
 // GUFO3D_TRELLIS2_MESH_OUT=<file> writes the result.
 // AI-assisted (Claude Code), 2026-12-21.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "src/models/trellis2/mesh_post.hpp"
 #include "src/models/trellis2/remesh.hpp"
+#include "src/models/trellis2/texture_bake.hpp"
+#include "src/models/triposg/mesh_decimate.hpp"
 
 namespace tr = gufo::trellis2;
 
@@ -89,6 +94,33 @@ void RealDump(const char* path) {
               << " s, total " << sec << " s\n";
     ExpectWatertight(m, "real dump remeshed", 0);
     Expect(st.missing_quads == 0 && st.unresolved_cells == 0, "real dump: no missing quads, no unresolved cells");
+    {   // texture sampling positions: project the remeshed vertices back onto the raw surface
+        const auto tp = std::chrono::steady_clock::now();
+        const tr::SurfaceProjector sp(raw, o.resolution, 8);
+        const double build = std::chrono::duration<double>(std::chrono::steady_clock::now() - tp).count();
+        const std::size_t n = std::min<std::size_t>(m.vertices.size(), 2000000);
+        std::size_t found = 0, far = 0;
+        double sum = 0, worst = 0;
+        const auto tq = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < n; ++i) {
+            const float q[3] = {m.vertices[i].x, m.vertices[i].y, m.vertices[i].z};
+            float out[3];
+            if (!sp.Project(q, out)) continue;
+            ++found;
+            const double d = std::sqrt(double(out[0] - q[0]) * (out[0] - q[0]) + double(out[1] - q[1]) * (out[1] - q[1]) +
+                                       double(out[2] - q[2]) * (out[2] - q[2])) * o.resolution;
+            sum += d;
+            worst = std::max(worst, d);
+            far += d > 2.0;
+        }
+        const double q_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tq).count();
+        std::cout << "projection: build " << build << " s (reach " << sp.reach_cells() << " cells), " << n << " queries in " << q_sec << " s ("
+                  << q_sec / std::max<std::size_t>(n, 1) * 1e6 << " us each, one thread), found " << found << ", mean distance "
+                  << sum / std::max<std::size_t>(found, 1) << " cells, max " << worst << ", above 2 cells " << far << '\n';
+        Expect(found == n, "every remeshed vertex finds the raw surface");
+        Expect(sum / std::max<std::size_t>(found, 1) < 1.5, "remeshed surface lies about one cell outside the raw one");
+    }
+    if (const char* dense = std::getenv("GUFO3D_TRELLIS2_DENSE_OUT")) Expect(tr::write_mesh_dump(m, dense), "write remeshed dump");
     if (max_faces > 0 && m.faces.size() > max_faces) {
         const auto t1 = std::chrono::steady_clock::now();
         m = tr::decimate_mesh(m, max_faces);
@@ -175,6 +207,57 @@ int main() {
                                                                        std::to_string(st.missing_quads) + ", unresolved " + std::to_string(st.unresolved_cells) + ")");
         std::cout << "soup: " << Describe(m) << ", repaired corners " << st.repaired_corners << '\n';
     }
+    // decimation cost (CuMesh-like vs classic quadric): a big smooth sphere next to a small one
+    // (detail); after decimating to 3000 faces the big sphere must not end as a few large facets
+    {
+        tr::Mesh two = Sphere(0.3f, 60, 90);
+        const tr::Mesh small = Sphere(0.04f, 40, 60);
+        const auto base = static_cast<std::uint32_t>(two.vertices.size());
+        for (auto v : small.vertices) two.vertices.push_back({v.x + 0.4f, v.y, v.z});
+        for (auto f : small.faces) two.faces.push_back({f[0] + base, f[1] + base, f[2] + base});
+        tr::RemeshOptions ro;
+        ro.resolution = 256;
+        const tr::Mesh dense = tr::remesh_narrow_band(two, ro, nullptr);
+        ExpectWatertight(dense, "two spheres remeshed", 2);
+        auto measure = [&](const gufo::triposg::Mesh& m, double* top10, double* worst_deg) {
+            std::vector<double> big_areas;
+            double worst = 0;
+            for (const auto& f : m.faces) {
+                const auto& a = m.vertices[f[0]];
+                const auto& b = m.vertices[f[1]];
+                const auto& c = m.vertices[f[2]];
+                const double cx = (a.x + b.x + c.x) / 3.0, cy = (a.y + b.y + c.y) / 3.0, cz = (a.z + b.z + c.z) / 3.0;
+                if (cx > 0.33) continue;   // the small sphere
+                const double ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+                const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                const double len = std::sqrt(nx * nx + ny * ny + nz * nz), rl = std::sqrt(cx * cx + cy * cy + cz * cz);
+                big_areas.push_back(len / 2);
+                if (len > 0 && rl > 0) worst = std::max(worst, std::acos(std::clamp((nx * cx + ny * cy + nz * cz) / (len * rl), -1.0, 1.0)) * 57.29578);
+            }
+            std::sort(big_areas.begin(), big_areas.end(), std::greater<double>());
+            double all = 0, top = 0;
+            for (std::size_t i = 0; i < big_areas.size(); ++i) { all += big_areas[i]; if (i < big_areas.size() / 10) top += big_areas[i]; }
+            *top10 = all > 0 ? top / all : 0;
+            *worst_deg = worst;
+            return big_areas.size();
+        };
+        gufo::triposg::Mesh tm;
+        for (const auto& v : dense.vertices) tm.vertices.push_back({v.x, v.y, v.z});
+        tm.faces = dense.faces;
+        gufo::triposg::DecimateOptions classic, cumesh;
+        classic.target_faces = cumesh.target_faces = 3000;
+        cumesh.memoryless = true;
+        cumesh.edge_length_weight = 1e-1;   // as decimate_mesh
+        cumesh.skinny_weight = 1e-3;
+        double t_classic, w_classic, t_cumesh, w_cumesh;
+        const std::size_t n_classic = measure(gufo::triposg::decimate(tm, classic), &t_classic, &w_classic);
+        const std::size_t n_cumesh = measure(gufo::triposg::decimate(tm, cumesh), &t_cumesh, &w_cumesh);
+        std::cout << "decimate 3000: big sphere classic " << n_classic << " faces, top 10 % area " << t_classic << ", worst normal " << w_classic
+                  << " deg; cumesh cost " << n_cumesh << " faces, top 10 % area " << t_cumesh << ", worst normal " << w_cumesh << " deg\n";
+        Expect(t_cumesh < 0.2 && w_cumesh < 15.0, "CuMesh-like cost: even triangles on the smooth sphere");
+        Expect(tr::topology_stats(tr::decimate_mesh(dense, 3000)).nonmanifold_edges == 0, "decimate_mesh keeps the mesh manifold");
+    }
+
     if (const char* dump = std::getenv("GUFO3D_TRELLIS2_MESH_DUMP")) RealDump(dump);
     if (failures == 0) std::cout << "remesh_test: all passed\n";
     return failures == 0 ? 0 : 1;

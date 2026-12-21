@@ -38,6 +38,9 @@ struct ObjektRequest {
     bool preview = true;
     bool texture = false;   // TRELLIS.2: texture flow + decoder (vertex colours)
     int texture_size = 1024;   // TRELLIS.2 with texture: 0 = vertex colours, else baked PBR textures of this size
+    // TRELLIS.2 with texture: factor on the predicted metallic (1 = the model's value as the original;
+    // the 1024 texture flow often predicts metal on cloth, microsoft/TRELLIS.2#207).
+    double metallic_scale = 1.0;
     // Print-ready result ("druckfertig", src/core/mesh/print_ready.hpp): the runner hands the final
     // mesh back in ObjektResult::print_source, the service closes, smooths and scales it.
     bool print_ready = false;

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <iterator>
 #include <queue>
 #include <unordered_map>
@@ -74,7 +76,9 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
     std::vector<std::array<std::uint32_t, 3>> faces = input.faces;
     std::vector<bool> face_alive(faces.size(), true);
     std::vector<std::vector<std::uint32_t>> vertex_faces(nv);
-    std::vector<Quadric> quadric(nv);
+    // Memoryless costs rebuild the quadric from the current faces: no per-vertex quadrics (80 bytes
+    // per vertex, 1 GB for a 1536 remesh).
+    std::vector<Quadric> quadric(options.memoryless ? 0 : nv);
     float bmin[3], bmax[3];
     bounding_box(input, bmin, bmax);
     const double diag2 = static_cast<double>(bmax[0] - bmin[0]) * (bmax[0] - bmin[0]) + static_cast<double>(bmax[1] - bmin[1]) * (bmax[1] - bmin[1]) +
@@ -98,15 +102,53 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
     for (std::size_t fi = 0; fi < faces.size(); ++fi) {
         double n[3], d;
         for (auto v : faces[fi]) vertex_faces[v].push_back(static_cast<std::uint32_t>(fi));
-        if (!plane(fi, n, &d)) continue;
+        if (options.memoryless || !plane(fi, n, &d)) continue;
         for (auto v : faces[fi]) quadric[v].add_plane(n[0], n[1], n[2], d, 1.0);
     }
     std::vector<std::uint32_t> version(nv, 0);
     std::vector<bool> vertex_alive(nv, true);
 
+    const bool cumesh_cost = options.memoryless || options.edge_length_weight > 0 || options.skinny_weight > 0;
+    // Mean (1 - shape quality) of the surviving faces around a and b with the merged vertex at p
+    // (quality 4 sqrt(3) area / sum of squared sides: 1 for equilateral); +inf if one flips.
+    auto skinny = [&](std::uint32_t a, std::uint32_t b, const std::array<double, 3>& p) {
+        double sum = 0;
+        int n = 0;
+        for (auto v : {a, b})
+            for (auto fi : vertex_faces[v]) {
+                if (!face_alive[fi]) continue;
+                const auto& f = faces[fi];
+                const bool has_a = f[0] == a || f[1] == a || f[2] == a, has_b = f[0] == b || f[1] == b || f[2] == b;
+                if ((has_a && has_b) || (v == b && has_a)) continue;   // removed, or already counted from a
+                std::array<double, 3> q[3] = {pos[f[0]], pos[f[1]], pos[f[2]]};
+                for (int k = 0; k < 3; ++k) if (f[static_cast<std::size_t>(k)] == v) q[k] = p;
+                const double ux = q[1][0] - q[0][0], uy = q[1][1] - q[0][1], uz = q[1][2] - q[0][2];
+                const double vx = q[2][0] - q[0][0], vy = q[2][1] - q[0][1], vz = q[2][2] - q[0][2];
+                const double wx = q[2][0] - q[1][0], wy = q[2][1] - q[1][1], wz = q[2][2] - q[1][2];
+                const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                const double area = 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+                double den = ux * ux + uy * uy + uz * uz + vx * vx + vy * vy + vz * vz + wx * wx + wy * wy + wz * wz;
+                if (den < 1e-30) den = 1e-30;
+                sum += 1.0 - std::clamp(4.0 * std::sqrt(3.0) * area / den, 0.0, 1.0);
+                ++n;
+            }
+        return n ? sum / n : 0.0;
+    };
     auto collapse_cost = [&](std::uint32_t a, std::uint32_t b, std::array<double, 3>* best) {
-        Quadric q = quadric[a];
-        q += quadric[b];
+        Quadric q;
+        if (options.memoryless) {   // planes of the faces currently around a and b
+            for (auto v : {a, b})
+                for (auto fi : vertex_faces[v]) {
+                    if (!face_alive[fi]) continue;
+                    const auto& f = faces[fi];
+                    if (v == b && (f[0] == a || f[1] == a || f[2] == a)) continue;   // counted from a
+                    double n[3], dd;
+                    if (plane(fi, n, &dd)) q.add_plane(n[0], n[1], n[2], dd, 1.0);
+                }
+        } else {
+            q = quadric[a];
+            q += quadric[b];
+        }
         const std::array<double, 3> mid = {(pos[a][0] + pos[b][0]) / 2, (pos[a][1] + pos[b][1]) / 2, (pos[a][2] + pos[b][2]) / 2};
         const std::array<std::array<double, 3>, 3> options3 = {pos[a], pos[b], mid};
         double best_cost = 1e300;
@@ -114,10 +156,56 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
             const double c = q.eval(p[0], p[1], p[2]);
             if (c < best_cost) { best_cost = c; *best = p; }
         }
+        if (cumesh_cost) {
+            const double l2 = (pos[a][0] - pos[b][0]) * (pos[a][0] - pos[b][0]) + (pos[a][1] - pos[b][1]) * (pos[a][1] - pos[b][1]) +
+                              (pos[a][2] - pos[b][2]) * (pos[a][2] - pos[b][2]);
+            best_cost = std::max(best_cost, 0.0) + options.edge_length_weight * l2;
+            if (options.skinny_weight > 0) best_cost += options.skinny_weight * skinny(a, b, *best) * l2;
+        }
         return best_cost;
     };
 
-    std::priority_queue<Candidate> heap;
+    // Initial candidates: every edge once (from its smaller vertex, deduplicated per vertex - a
+    // global set of all edges took about 40 bytes per edge), heap built in one go.
+    // Costs in parallel (read-only here): count per vertex, prefix sum, fill.
+    std::vector<Candidate> initial;
+    {
+        auto neighbours = [&](std::uint32_t v, std::vector<std::uint32_t>& nbr) {
+            nbr.clear();
+            for (auto fi : vertex_faces[v])
+                for (auto u : faces[fi]) if (u > v) nbr.push_back(u);
+            std::sort(nbr.begin(), nbr.end());
+            nbr.erase(std::unique(nbr.begin(), nbr.end()), nbr.end());
+        };
+        std::vector<std::size_t> offset(nv + 1, 0);
+        const std::int64_t NV = static_cast<std::int64_t>(nv);
+#pragma omp parallel
+        {
+            std::vector<std::uint32_t> nbr;
+#pragma omp for schedule(dynamic, 4096)
+            for (std::int64_t v = 0; v < NV; ++v) {
+                neighbours(static_cast<std::uint32_t>(v), nbr);
+                offset[static_cast<std::size_t>(v) + 1] = nbr.size();
+            }
+        }
+        for (std::size_t v = 0; v < nv; ++v) offset[v + 1] += offset[v];
+        initial.resize(offset[nv]);
+#pragma omp parallel
+        {
+            std::vector<std::uint32_t> nbr;
+#pragma omp for schedule(dynamic, 4096)
+            for (std::int64_t v = 0; v < NV; ++v) {
+                const auto vv = static_cast<std::uint32_t>(v);
+                neighbours(vv, nbr);
+                std::size_t k = offset[static_cast<std::size_t>(v)];
+                for (auto u : nbr) {
+                    std::array<double, 3> p;
+                    initial[k++] = {collapse_cost(vv, u, &p), vv, u, 0};
+                }
+            }
+        }
+    }
+    std::priority_queue<Candidate> heap(std::less<Candidate>(), std::move(initial));
     std::unordered_set<std::uint64_t> seen;
     auto push_edges_of = [&](std::uint32_t v) {
         for (auto fi : vertex_faces[v]) {
@@ -132,8 +220,6 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
             }
         }
     };
-    for (std::uint32_t v = 0; v < nv; ++v) push_edges_of(v);
-    seen.clear();
 
     std::size_t alive_faces = faces.size();
     while (alive_faces > options.target_faces && !heap.empty()) {
@@ -143,7 +229,13 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
         if (!vertex_alive[a] || !vertex_alive[b] || version[a] + version[b] != c.version) continue;
         if (c.cost > error_limit) break;
         std::array<double, 3> target;
-        collapse_cost(a, b, &target);
+        const double now = collapse_cost(a, b, &target);
+        // Memoryless costs also change when a neighbour moves (its version is not part of the
+        // key): re-queue an edge that got noticeably more expensive since it was pushed.
+        if (cumesh_cost && now > c.cost * 1.0001 + 1e-30) {
+            heap.push({now, a, b, c.version});
+            continue;
+        }
         // Link condition (manifold preservation): the vertices adjacent to both a and b
         // must be exactly the third vertices of the faces shared by the edge (a, b).
         {
@@ -192,7 +284,7 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
         if (flip) continue;
         // Collapse b into a.
         pos[a] = target;
-        quadric[a] += quadric[b];
+        if (!options.memoryless) quadric[a] += quadric[b];
         vertex_alive[b] = false;
         for (auto fi : vertex_faces[b]) {
             if (!face_alive[fi]) continue;

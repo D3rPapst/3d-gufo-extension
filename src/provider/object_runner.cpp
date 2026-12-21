@@ -222,6 +222,9 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
                        "With texture: 0 = vertex colours, else baked PBR textures of this size (default 1024, max 4096)"));
     o.push_back(Option("multi_mode", OptionType::kString,
                        "Several views: stochastic (default) or multidiffusion"));
+    o.push_back(Option("metallic_scale", OptionType::kNumber,
+                       "With texture: factor on the predicted metallic, 0..1 (default 1 = as the model; the 1024 / 1536 "
+                       "texture flow often predicts metal on cloth, 0 = no metal)"));
     for (const char* name : kViewOptions)
       o.push_back(Option(name, OptionType::kString,
                          "A further view of the same object: base64 PNG with alpha or a data URL"));
@@ -447,6 +450,11 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
       if (*v < 0 || *v > kMaxTextureSize)
         return Fail("gufo.texture_size", "gufo.texture_size must be 0..4096", field, error);
       r.texture_size = static_cast<int>(*v);
+    }
+    if (const auto* v = Find<double>(o, "metallic_scale")) {
+      if (!(*v >= 0.0 && *v <= 1.0))
+        return Fail("gufo.metallic_scale", "gufo.metallic_scale must be 0..1", field, error);
+      r.metallic_scale = *v;
     }
     if (const auto* v = Find<std::string>(o, "multi_mode")) {
       if (*v != "stochastic" && *v != "multidiffusion")

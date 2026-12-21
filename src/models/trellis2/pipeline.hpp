@@ -42,7 +42,8 @@ struct GenerateOptions {
     int preview_size = 384;
     bool texture = false;       // stage 8: texture flow + decoder -> vertex colours
     int texture_size = 0;       // stage 9: > 0 bakes PBR textures of this size (UV unwrap), 0 = vertex colours
-    bool keep_mesh = false;     // hand the exported mesh (Y up, vertex colours) back in GenerateResult::mesh
+    bool keep_mesh = false;
+    float metallic_scale = 1.f;   // factor on the predicted metallic (GUFO_TRELLIS2_METALLIC_SCALE overrides)     // hand the exported mesh (Y up, vertex colours) back in GenerateResult::mesh
 };
 
 struct GenerateResult {
@@ -53,6 +54,9 @@ struct GenerateResult {
     std::size_t seam_edges = 0, small_components_removed = 0;   // sign-field seams (parity defects), stray bubbles dropped
     std::size_t uv_charts = 0, texture_size = 0, unsampled_texels = 0;   // stage 9 (0 when vertex colours were written)
     double texel_coverage = 0, seconds_bake = 0;
+    std::size_t nearest_texels = 0, projected_texels = 0;   // stage 9: nearest-voxel fallback, projected onto the raw surface
+    std::vector<double> voxel_mean_attrs;   // mean decoder attributes over all voxels (r g b metallic roughness alpha)
+    std::vector<double> texel_mean_attrs;   // mean baked values over covered texels (r g b metallic roughness)
     std::vector<float> largest_open_loops;   // perimeters of the biggest loops left open (object units)
     float bbox_min[3] = {0, 0, 0}, bbox_max[3] = {0, 0, 0};
     double volume = 0;

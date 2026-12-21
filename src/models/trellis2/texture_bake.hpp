@@ -60,7 +60,9 @@ public:
     VoxelAttrSampler(const std::vector<Coord>& coords, const std::vector<float>& attrs, int channels, int resolution,
                      int max_radius = 8);
     // Fills out[channels]; returns false and leaves `out` unchanged when nothing is within reach.
-    bool Sample(float x, float y, float z, float* out) const;
+    // *nearest (optional) is set when no interpolation corner was active and the nearest voxel
+    // was taken (constant per voxel: blocky colours where this happens over larger areas).
+    bool Sample(float x, float y, float z, float* out, bool* nearest = nullptr) const;
     int channels() const { return channels_; }
 
 private:
@@ -70,17 +72,54 @@ private:
     VoxelHashMap map_;
 };
 
+// Closest points on a triangle mesh: the raw dual-grid surface the decoder produced. The original
+// export (o_voxel.postprocess.to_glb) samples the voxel attributes there and not at the exported
+// surface: every texel position of the remeshed / simplified mesh is projected onto the raw mesh
+// (cuBVH unsigned_distance, barycentric point of the closest triangle) before grid_sample_3d.
+// The narrow-band remesh puts the exported surface about one cell outside the raw one, where the
+// trilinear corners often hit no voxel (nearest-voxel fallback, blocky) or only the outermost
+// voxel layer. Triangles are binned by the cell of their centroid (cell = 1 / resolution on
+// [-0.5, 0.5]^3); triangles reaching further than one cell from their centroid go into every cell of their box.
+class SurfaceProjector {
+public:
+    SurfaceProjector(Mesh mesh, int resolution, int max_radius = 8);
+    // Closest point on the mesh within max_radius cells; false (out untouched) when none.
+    bool Project(const float p[3], float out[3]) const;
+    std::size_t faces() const { return mesh_.faces.size(); }
+    float reach_cells() const { return reach_; }
+
+private:
+    std::uint64_t Key(int x, int y, int z) const;
+    Mesh mesh_;
+    int resolution_, max_radius_;
+    float reach_ = 0.f;                   // max centroid-to-vertex distance of binned triangles, cells
+    std::vector<std::uint64_t> bins_;     // sorted (cell key << 28 | face)
+};
+
 struct BakedTextures {
     int size = 0;
     std::vector<std::uint8_t> base_color;          // RGBA8 [size * size * 4]
     std::vector<std::uint8_t> metallic_roughness;  // RGB8 [size * size * 3]: G = roughness, B = metallic (glTF)
     std::size_t covered_texels = 0;                // texels inside a triangle (before dilation)
     std::size_t unsampled_texels = 0;              // covered texels without any voxel in reach
+    std::size_t nearest_texels = 0;                // covered texels sampled by the nearest-voxel fallback
+    std::size_t projected_texels = 0;              // covered texels moved onto the raw surface
+    double mean_base_color[3] = {0, 0, 0};         // over covered texels, 0..1 (after clipping)
+    double mean_metallic = 0, mean_roughness = 0;
 };
 
 // Rasterises the UV triangles at `size` x `size` texels, samples the voxel attributes (layout:
-// base colour r g b, metallic, roughness, alpha) at every covered texel's 3D position and
-// dilates the result `dilate_px` texels into the uncovered area (no seams when mip-mapped).
-BakedTextures bake_textures(const UvMesh& mesh, const VoxelAttrSampler& sampler, int size, int dilate_px = 8);
+// base colour r g b, metallic, roughness, alpha; values are clipped to [0, 1] after the
+// interpolation, as the original) at every covered texel's 3D position - projected onto
+// `surface` first when given - dilates the result `dilate_px` texels into the uncovered area and
+// fills the rest of the atlas from a pull-push pyramid (the original inpaints every empty texel
+// with cv2.inpaint; black background would bleed into the mip levels and darken the model).
+BakedTextures bake_textures(const UvMesh& mesh, const VoxelAttrSampler& sampler, int size, int dilate_px = 8,
+                            const SurfaceProjector* surface = nullptr);
+
+// Texture attribute dump (GUFO_TRELLIS2_DUMP_ATTRS) for offline checks: "GTRA", resolution,
+// voxel count, channels (int32 each), then int32 x y z per voxel, then float attributes.
+bool write_attr_dump(const std::vector<Coord>& coords, const std::vector<float>& attrs, int resolution, const std::string& path);
+bool read_attr_dump(const std::string& path, std::vector<Coord>* coords, std::vector<float>* attrs, int* resolution, int* channels);
 
 }  // namespace gufo::trellis2

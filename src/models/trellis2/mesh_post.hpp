@@ -35,8 +35,10 @@ std::size_t remove_small_components(Mesh* mesh, std::size_t min_faces = 64);
 // Fills boundary loops whose perimeter is below `max_perimeter` (object units). Returns stats.
 HoleFillStats fill_holes(Mesh* mesh, float max_perimeter = 0.03f);
 
-// Quadric edge-collapse decimation to at most `target_faces` triangles (0 = unchanged).
-Mesh decimate_mesh(const Mesh& mesh, std::size_t target_faces);
+// Edge-collapse decimation to at most `target_faces` triangles (0 = unchanged), with the cost of
+// the original's CuMesh simplify (memoryless quadric + edge length + skinny terms).
+// Takes the mesh by value: pass it with std::move to free it before the collapse runs.
+Mesh decimate_mesh(Mesh mesh, std::size_t target_faces);
 
 // (x, y, z) z-up -> (x, z, -y) y-up (a rotation, keeps the winding).
 Mesh to_y_up(const Mesh& mesh);

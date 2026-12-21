@@ -15,6 +15,9 @@ namespace gufo::trellis2 {
 
 struct GlbWriteOptions {
     bool write_normals = true;        // smooth per-vertex normals (area weighted)
+    // Optional precomputed normals ([vertices]); default: vertex_normals(mesh), which treats UV
+    // seam copies as separate vertices (visible creases along every chart border).
+    const std::vector<MeshVertex>* normals = nullptr;
     std::string generator = "gufo trellis2";
     std::string mesh_name = "trellis2";
     // Optional per-vertex RGBA colours in [0, 1] ([vertices * 4]); written as COLOR_0 (VEC4
@@ -49,5 +52,12 @@ bool read_glb(std::span<const std::uint8_t> bytes, Mesh* mesh, std::string* erro
 
 // Area-weighted vertex normals (unit length; zero for isolated vertices).
 std::vector<MeshVertex> vertex_normals(const Mesh& mesh);
+
+// Normals across UV seams: vertices with the same `source` (welded vertex before the unwrap) share
+// the faces of the welded vertex, so chart borders do not show as creases. Faces whose normal
+// deviates more than `crease_deg` from the vertex's own faces are left out (hard edges stay
+// hard); crease_deg >= 180 = plain smooth normals as the original export
+// (CuMesh compute_vertex_normals before the UV split).
+std::vector<MeshVertex> vertex_normals_welded(const Mesh& mesh, const std::vector<std::uint32_t>& source, float crease_deg);
 
 }  // namespace gufo::trellis2

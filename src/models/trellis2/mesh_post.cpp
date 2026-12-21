@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <limits>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -183,14 +185,30 @@ HoleFillStats fill_holes(Mesh* mesh, float max_perimeter) {
     return st;
 }
 
-Mesh decimate_mesh(const Mesh& mesh, std::size_t target_faces) {
+Mesh decimate_mesh(Mesh mesh, std::size_t target_faces) {
     if (target_faces == 0 || mesh.faces.size() <= target_faces) return mesh;
     triposg::Mesh tm;
     tm.vertices.reserve(mesh.vertices.size());
     for (const auto& v : mesh.vertices) tm.vertices.push_back({v.x, v.y, v.z});
-    tm.faces = mesh.faces;
+    tm.faces = std::move(mesh.faces);
+    mesh = Mesh();   // host RAM: only the working copy stays
     triposg::DecimateOptions d;
     d.target_faces = target_faces;
+    // The original export simplifies with CuMesh (simplify_step: memoryless quadric + 1e-2 * edge
+    // length^2 + 1e-3 * skinny * edge length^2). With the classic accumulated quadric smooth
+    // parts (head, trouser legs, back) end as a few large flat triangles while the hair keeps
+    // the budget. The same cost here, with a ten times stronger length term (0.1): measured on
+    // a real 512 figure (2.48 M -> 200 k faces) the largest 10 % of the triangles cover 25 % of the
+    // area instead of 49 % (classic) / 47 % (CuMesh weight), at the same face normal error.
+    // GUFO_TRELLIS2_DECIMATE=classic restores the old decimation.
+    const char* mode = std::getenv("GUFO_TRELLIS2_DECIMATE");
+    if (!(mode != nullptr && std::string(mode) == "classic")) {
+        d.memoryless = true;
+        d.edge_length_weight = 1e-1;
+        d.skinny_weight = 1e-3;
+        // GUFO_TRELLIS2_DECIMATE_LENGTH: weight of the edge length term (default 0.1; CuMesh 0.01)
+        if (const char* w = std::getenv("GUFO_TRELLIS2_DECIMATE_LENGTH")) d.edge_length_weight = std::max(0.0, std::atof(w));
+    }
     const triposg::Mesh out = triposg::compact(triposg::decimate(tm, d));
     Mesh result;
     result.vertices.reserve(out.vertices.size());
