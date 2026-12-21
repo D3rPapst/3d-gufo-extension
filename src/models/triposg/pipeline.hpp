@@ -20,8 +20,8 @@ struct GenerateOptions {
     int steps = 50;
     float guidance = 7.f;
     std::uint64_t seed = 42;
-    int resolution = 512;      // final grid: 256 or 512 (coarse level is 256)
-    int max_faces = 200000;    // 0 = no decimation
+    int resolution = 512;      // final grid: 256, 512, 1024, 1536 or 2048 (coarse 256; above 512 a blockwise band level)
+    int max_faces = 200000;    // 0 = no decimation (the original never decimates); keeps the parts
     bool preview = true;       // render preview.png (three views)
     int preview_size = 384;
     bool keep_mesh = false;    // hand the exported mesh back in GenerateResult::mesh (print-ready step)
@@ -35,6 +35,9 @@ struct GenerateResult {
     double volume = 0;
     bool closed = false;
     double seconds_encode = 0, seconds_denoise = 0, seconds_decode = 0, seconds_mesh = 0;
+    std::vector<std::size_t> grid_points_per_level;   // decoder queries per grid level
+    std::size_t components = 0;                       // connected parts before decimation
+    double largest_component_share = 0;               // faces of the largest part / all faces
     gufo::mesh::PrintMesh mesh;      // with keep_mesh: the exported mesh (glTF frame, no colours)
 };
 

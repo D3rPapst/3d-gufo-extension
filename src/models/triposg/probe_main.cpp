@@ -172,6 +172,8 @@ int run_vae(const std::string& weights, const std::string& dumps, const std::str
     go.levels.clear();
     for (int n = coarse_n; n <= grid_n; n *= 2) go.levels.push_back(n);
     go.chunk = static_cast<std::size_t>(chunk);
+    go.band_test = tp::SdfBandTest::sigmoid_fp16;   // as the pipeline (config.hpp GeometryConfig)
+    go.dilate = tp::GeometryConfig::band_dilate;
     go.progress = [&](const std::string& what) { std::cout << "  " << what << " after " << ms_since(t0) / 1000 << " s\n"; };
     tp::SdfGridResult gr;
     t0 = Clock::now();
@@ -207,6 +209,7 @@ int run_vae(const std::string& weights, const std::string& dumps, const std::str
     // shape and positive outside, i.e. SDF-like.
     tp::MarchingCubesOptions mo;
     mo.inside_positive = false;
+    mo.method = tp::MarchingCubesMethod::lewiner;
     tp::Mesh mesh = tp::marching_cubes(sg, mo);
     gr.half.clear();
     gr.half.shrink_to_fit();

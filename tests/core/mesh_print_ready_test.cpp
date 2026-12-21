@@ -92,6 +92,29 @@ PrintMesh make_robe(int gap_columns, double y0, double y1) {
     return m;
 }
 
+// Thin closed box from p to q (square cross-section `thick`), for the strand comparison.
+void add_strand(PrintMesh* m, const double p[3], const double q[3], double thick) {
+    double d[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+    const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    for (double& v : d) v /= len;
+    double u[3] = {-d[1], d[0], 0};   // any perpendicular
+    double ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    if (ul < 1e-6) { u[0] = 1; u[1] = 0; u[2] = 0; ul = 1; }
+    for (double& v : u) v /= ul;
+    const double w[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};
+    std::uint32_t c[8];
+    for (int k = 0; k < 8; ++k) {
+        const double* e = (k & 1) ? q : p;
+        const double su = ((k & 2) ? 0.5 : -0.5) * thick, sw = ((k & 4) ? 0.5 : -0.5) * thick;
+        c[k] = add_vertex(m, e[0] + su * u[0] + sw * w[0], e[1] + su * u[1] + sw * w[1], e[2] + su * u[2] + sw * w[2], 90, 60, 30);
+    }
+    const int quads[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    for (const auto& qd : quads) {
+        add_face(m, c[qd[0]], c[qd[1]], c[qd[2]]);
+        add_face(m, c[qd[0]], c[qd[2]], c[qd[3]]);
+    }
+}
+
 // Ray parity along a slightly tilted +x direction.
 bool inside(const PrintMesh& m, double px, double py, double pz) {
     const double d[3] = {1.0, 1.3e-3, 2.1e-3};
@@ -319,6 +342,38 @@ int main() {
     PrintMesh bad = src;
     bad.indices[0] = 1u << 30;
     CHECK(!gufo::mesh::make_print_ready(bad, o, &rx, &error));
+
+    // 7. Marching cubes table (step 7): classic vs Lewiner on a figure with thin diagonal strands
+    // (hair, 0.7-2 voxels) from the cap. Measured 21.12.2026: classic and Lewiner give the same
+    // mesh (1 piece after MC, 166680 faces each; with 0.7-1.1 voxel strands 4 pieces each): after
+    // closing and the Gaussian (sigma 1 voxel) no ambiguous face is decided differently, so the
+    // print step keeps the classic table.
+    {
+        PrintMesh hair = make_figure();
+        const double kStrand[4] = {0.0035, 0.005, 0.0075, 0.01};   // 0.7, 1, 1.5, 2 voxels at grid 160
+        for (int s = 0; s < 8; ++s) {
+            const double a = 2 * std::numbers::pi * s / 8;
+            const double p0[3] = {0.12 * std::cos(a), kHeight - 0.01, 0.12 * std::sin(a)};
+            const double p1[3] = {0.32 * std::cos(a + 0.4), kHeight + 0.12 - 0.03 * (s % 3), 0.32 * std::sin(a + 0.4)};
+            add_strand(&hair, p0, p1, kStrand[s % 4]);
+        }
+        std::size_t pieces[2] = {0, 0}, faces[2] = {0, 0};
+        double volume[2] = {0, 0};
+        for (int k = 0; k < 2; ++k) {
+            gufo::mesh::PrintOptions oh2;
+            oh2.grid = 160;
+            oh2.lewiner = k == 1;
+            gufo::mesh::PrintResult rr;
+            CHECK(gufo::mesh::make_print_ready(hair, oh2, &rr, &error));
+            CHECK(rr.stats.check.watertight && rr.stats.bodies == 1);
+            pieces[k] = rr.stats.pieces_after_mc;
+            faces[k] = rr.stats.faces;
+            volume[k] = rr.stats.volume;
+        }
+        std::printf("strands: pieces after MC classic %zu / lewiner %zu, faces %zu / %zu, volume %.6f / %.6f\n", pieces[0], pieces[1],
+                    faces[0], faces[1], volume[0], volume[1]);
+        CHECK(pieces[1] <= pieces[0]);
+    }
 
     std::printf("mesh_print_ready_test: ok\n");
     return 0;

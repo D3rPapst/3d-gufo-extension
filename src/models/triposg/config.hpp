@@ -89,11 +89,15 @@ struct SchedulerConfig {
 };
 
 // --- Geometry extraction defaults (hierarchical_extract_geometry) -------------
+// The original marks the points with |sigmoid(logit) * 2 - 1| < 1 computed in FP16, which
+// saturates: that keeps about -9.01 < logit < 8.32 (not |logit| < 1), then widens the band by
+// max_pool3d with kernel 5 (2 coarse voxels) and extracts with skimage's Lewiner marching cubes.
 struct GeometryConfig {
     static constexpr float bounds = 1.005f;        // cube [-1.005, 1.005]^3
     static constexpr int dense_octree_depth = 8;   // 256^3 dense query grid
-    static constexpr int hierarchical_depth = 9;   // refine the |logit| < 1 band at 512^3
-    static constexpr float band_threshold = 1.f;
+    static constexpr int hierarchical_depth = 9;   // refine the band (SdfBandTest::sigmoid_fp16) at 512^3
+    static constexpr float band_threshold = 1.f;   // on sigmoid(logit) * 2 - 1, as the original
+    static constexpr int band_dilate = 2;          // coarse voxels added around the band
     static constexpr int query_chunk = 50000;      // decoder query points per launch
 };
 

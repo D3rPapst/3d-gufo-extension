@@ -54,6 +54,7 @@ struct PrintOptions {
     bool patch_open_slices = true;   // step 3: close open rings (lapel) by growing 2-D closing
     float sigma = 1.0f;          // Gaussian in voxels (0 = off)
     float zoom = 1.3f;           // linear resampling before marching cubes
+    bool lewiner = false;        // step 7: Lewiner marching cubes instead of the classic table
     float snap = 2.5f;           // voxels (0 = off)
     int taubin = 6;              // iterations
     // Scale: height_mm > 0 wins; else eye_height_mm > 0 with eye_ratio; else unscaled (model units).
