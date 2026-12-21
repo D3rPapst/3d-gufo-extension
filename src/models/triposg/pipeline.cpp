@@ -7,18 +7,22 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <string>
 
 #include "src/models/triposg/dinov2.hpp"
 #include "src/models/triposg/dit.hpp"
+#include "src/models/triposg/dual_marching_cubes.hpp"
 #include "src/models/triposg/glb_writer.hpp"
 #include "src/models/triposg/marching_cubes.hpp"
 #include "src/models/triposg/mesh_decimate.hpp"
 #include "src/models/triposg/mesh_preview.hpp"
+#include "src/models/triposg/npy.hpp"
 #include "src/models/triposg/preprocess.hpp"
 #include "src/models/triposg/scheduler.hpp"
 #include "src/models/triposg/sdf_grid.hpp"
+#include "src/models/triposg/sdf_refine.hpp"
 #include "src/models/triposg/vae.hpp"
 
 namespace gufo::triposg {
@@ -52,14 +56,23 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // Geometry extraction as the original's hierarchical_extract_geometry (band test in FP16
 // sigmoid space, dilation 2, Lewiner marching cubes). Diagnostic switches for A/B runs, read on
 // every request (worker environment): GUFO_TRIPOSG_BAND=logit1 (old |logit| < 1 band),
-// GUFO_TRIPOSG_DILATE=<n>, GUFO_TRIPOSG_MC=classic|join|lewiner, GUFO_TRIPOSG_DENSE=1 (query
-// the whole final grid, no band: reference, ~8x the decode time at 512).
+// GUFO_TRIPOSG_DILATE=<n>, GUFO_TRIPOSG_MC=classic|join|lewiner|dmc (dmc = dual marching cubes),
+// GUFO_TRIPOSG_DENSE=1 (query the whole final grid, no band: reference; at 1024 about 1.07 G
+// queries), GUFO_TRIPOSG_PATH=flash (the original's default flash_extract_geometry: 64 -> 127 ->
+// 253 -> 505 points, unqueried points NaN, dual marching cubes), GUFO_TRIPOSG_RES=256|512|1024
+// (overrides the request), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
+// decoder is negative inside, so a positive level thickens thin parts), GUFO_TRIPOSG_DUMP (field
+// dump, see dump_field).
 struct GeometryChoice {
     SdfBandTest band_test = SdfBandTest::sigmoid_fp16;
     float band = GeometryConfig::band_threshold;
     int dilate = GeometryConfig::band_dilate;
     MarchingCubesMethod mc = MarchingCubesMethod::lewiner;
+    bool dmc = false;
     bool dense = false;
+    bool flash = false;
+    int resolution = 0;  // 0 = as requested
+    float iso = 0.f;
 };
 
 GeometryChoice geometry_choice() {
@@ -70,13 +83,92 @@ GeometryChoice geometry_choice() {
         const std::string v = m;
         if (v == "classic") g.mc = MarchingCubesMethod::classic;
         else if (v == "join") g.mc = MarchingCubesMethod::classic_join_inside;
+        else if (v == "dmc") g.dmc = true;
     }
     if (const char* d = std::getenv("GUFO_TRIPOSG_DENSE"); d && std::string(d) == "1") g.dense = true;
+    if (const char* p = std::getenv("GUFO_TRIPOSG_PATH"); p && std::string(p) == "flash") g.flash = true;
+    if (const char* r = std::getenv("GUFO_TRIPOSG_RES"); r && *r) g.resolution = std::atoi(r);
+    if (const char* i = std::getenv("GUFO_TRIPOSG_ISO"); i && *i) g.iso = static_cast<float>(std::atof(i));
     return g;
 }
 
-const char* mc_name(MarchingCubesMethod m) {
-    return m == MarchingCubesMethod::lewiner ? "lewiner" : m == MarchingCubesMethod::classic ? "classic" : "join";
+const char* mc_name(const GeometryChoice& g) {
+    if (g.dmc || g.flash) return "dmc";
+    return g.mc == MarchingCubesMethod::lewiner ? "lewiner" : g.mc == MarchingCubesMethod::classic ? "classic" : "join";
+}
+
+// Field dump for offline analysis: GUFO_TRIPOSG_DUMP="x0,y0,z0,x1,y1,z1[,step]" (several boxes
+// separated by ';', decoder/GLB coordinates, default step 2 * 1.005 / 1022 = the 1024 lattice)
+// queries the decoder on a regular lattice inside each box and writes
+// <GUFO_TRIPOSG_DUMP_DIR or .>/triposg_field_<k>.npy (float32 [nx, ny, nz], decoder values,
+// negative inside) and triposg_field_<k>.json (origin, step, shape). At most 400 M points per box.
+bool dump_field(const SdfQuery& query, std::string* error) {
+    const char* spec = std::getenv("GUFO_TRIPOSG_DUMP");
+    if (!spec || !*spec) return true;
+    const char* dir_env = std::getenv("GUFO_TRIPOSG_DUMP_DIR");
+    const std::filesystem::path dir = dir_env && *dir_env ? std::filesystem::path(dir_env) : std::filesystem::path(".");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::string all = spec;
+    std::size_t start = 0;
+    int k = 0;
+    while (start < all.size()) {
+        const std::size_t end = std::min(all.find(';', start), all.size());
+        const std::string box = all.substr(start, end - start);
+        start = end + 1;
+        double v[7] = {0, 0, 0, 0, 0, 0, 2.0 * GeometryConfig::bounds / 1022.0};
+        int got = 0;
+        std::size_t p = 0;
+        while (got < 7 && p < box.size()) {
+            char* e = nullptr;
+            const double d = std::strtod(box.c_str() + p, &e);
+            if (e == box.c_str() + p) break;
+            v[got++] = d;
+            p = static_cast<std::size_t>(e - box.c_str());
+            while (p < box.size() && (box[p] == ',' || box[p] == ' ')) ++p;
+        }
+        if (got < 6 || v[6] <= 0) {
+            std::fprintf(stderr, "triposg: dump box %d ignored: '%s'\n", k, box.c_str());
+            ++k;
+            continue;
+        }
+        std::size_t n[3];
+        for (int a = 0; a < 3; ++a) n[a] = static_cast<std::size_t>(std::max(1.0, std::floor((v[a + 3] - v[a]) / v[6]) + 1));
+        const std::size_t total = n[0] * n[1] * n[2];
+        if (total > 400000000ull) {
+            std::fprintf(stderr, "triposg: dump box %d too large (%zu points)\n", k, total);
+            ++k;
+            continue;
+        }
+        std::vector<float> field(total), pts, vals;
+        std::size_t done = 0;
+        const std::size_t chunk = 1 << 18;
+        while (done < total) {
+            const std::size_t m = std::min(chunk, total - done);
+            pts.resize(m * 3);
+            for (std::size_t i = 0; i < m; ++i) {
+                const std::size_t li = done + i;
+                const std::size_t ix = li / (n[1] * n[2]), iy = (li / n[2]) % n[1], iz = li % n[2];
+                pts[3 * i] = static_cast<float>(v[0] + v[6] * static_cast<double>(ix));
+                pts[3 * i + 1] = static_cast<float>(v[1] + v[6] * static_cast<double>(iy));
+                pts[3 * i + 2] = static_cast<float>(v[2] + v[6] * static_cast<double>(iz));
+            }
+            if (!query(pts.data(), static_cast<int>(m), &vals, error)) return false;
+            std::copy(vals.begin(), vals.end(), field.begin() + static_cast<std::ptrdiff_t>(done));
+            done += m;
+        }
+        const std::filesystem::path npy_path = dir / ("triposg_field_" + std::to_string(k) + ".npy");
+        if (!npy::write_f32(npy_path, field.data(), {n[0], n[1], n[2]}, error)) return false;
+        if (FILE* f = std::fopen((dir / ("triposg_field_" + std::to_string(k) + ".json")).string().c_str(), "wb")) {
+            std::fprintf(f, "{\"origin\": [%.9g, %.9g, %.9g], \"step\": %.9g, \"shape\": [%zu, %zu, %zu], \"box\": \"%s\", "
+                            "\"sign\": \"negative inside\", \"bounds\": %.6g}\n",
+                         v[0], v[1], v[2], v[6], n[0], n[1], n[2], box.c_str(), static_cast<double>(GeometryConfig::bounds));
+            std::fclose(f);
+        }
+        std::fprintf(stderr, "triposg: dump box %d: %zu x %zu x %zu points -> %s\n", k, n[0], n[1], n[2], npy_path.string().c_str());
+        ++k;
+    }
+    return true;
 }
 
 }  // namespace
@@ -150,29 +242,11 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     }
     result->seconds_denoise = seconds_since(t0);
 
-    // 3. VAE decode on the hierarchical grid.
+    // 3. VAE decode on the hierarchical grid (or the original's flash grid), 4. surface.
     t0 = Clock::now();
     if (!m.vae->Prepare(x.data(), DitConfig::latent_tokens, error)) return false;
     const GeometryChoice gc = geometry_choice();
-    SdfGridOptions go;
-    go.levels = o.resolution >= 512 ? std::vector<int>{256, 512} : std::vector<int>{256};
-    if (gc.dense) go.levels = {go.levels.back()};
-    go.band_test = gc.band_test;
-    go.band = gc.band;
-    go.dilate = gc.dilate;
-    go.chunk = 32768;
-    go.progress = [&](const std::string&) {};
-    // Progress in 1/1000 of the decode. The band size is known only when level 1 starts: until
-    // then the coarse grid counts as `coarse_share` (band estimated at 60 % of the coarse
-    // points, measured 30-80 % with the original band); level 1 fills the rest by its points.
-    const bool refine = go.levels.size() > 1;
-    const double coarse_share = refine ? 1.0 / 1.6 : 1.0;
-    go.progress_points = [&](int level, std::size_t done, std::size_t total) {
-        const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
-        const double share = level == 0 ? f * coarse_share : coarse_share + (1.0 - coarse_share) * f;
-        report("decode", static_cast<int>(share * 1000.0), 1000);
-    };
-    SdfGridResult grid;
+    const int resolution = gc.resolution > 0 ? gc.resolution : o.resolution;
     const SdfQuery query = [&](const float* p, int n, std::vector<float>* values, std::string* e) {
         if (cancelled(cancel)) {
             if (e) *e = "cancelled";
@@ -180,29 +254,134 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         }
         return m.vae->Query(p, n, values, e, 32768);
     };
+    if (!dump_field(query, error)) return false;
     report("decode", 0, 1000);
-    if (!extract_sdf_grid(query, go, &grid, error)) return false;
+    Mesh mesh;
+    std::size_t skipped_quads = 0;
+    std::string path_name;
+    double mesh_seconds = 0;
+    if (gc.flash) {
+        // The original's default: flash_extract_geometry + DiffDMC on 505^3 with NaN holes.
+        path_name = "flash505";
+        FlashGridOptions fo;
+        fo.bounds = GeometryConfig::bounds;
+        if (resolution < 512) fo.points = {64, 127, 253};
+        fo.progress_points = [&](int level, std::size_t done, std::size_t total) {
+            const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
+            const double levels = static_cast<double>(fo.points.size());
+            report("decode", static_cast<int>((level + f) / levels * 1000.0), 1000);
+        };
+        SdfGridResult grid;
+        if (!extract_flash_grid(query, fo, &grid, error)) return false;
+        result->grid_points_per_level = grid.queried_per_level;
+        result->seconds_decode = seconds_since(t0);
+        t0 = Clock::now();
+        report("mesh", 0, 3);
+        ScalarGrid sg;
+        sg.half_values = grid.half.data();
+        sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
+        for (int a = 0; a < 3; ++a) { sg.min[a] = -GeometryConfig::bounds; sg.max[a] = GeometryConfig::bounds; }
+        DmcOptions dop;
+        dop.iso_level = gc.iso;
+        dop.inside_positive = false;
+        mesh = dual_marching_cubes(sg, dop, &skipped_quads);
+    } else if (resolution >= 1024) {
+        // Band 256 -> 512 as below, then one more band level to 1023 points per axis, meshed
+        // block by block (no 1024^3 grid in memory). Dense: every fine point queried.
+        path_name = gc.dense ? "dense1024" : "band1024";
+        SdfGridResult grid;
+        if (!gc.dense) {
+            SdfGridOptions go;
+            go.levels = {256, 512};
+            go.band_test = gc.band_test;
+            go.band = gc.band;
+            go.dilate = gc.dilate;
+            go.chunk = 32768;
+            go.progress_points = [&](int level, std::size_t done, std::size_t total) {
+                const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
+                report("decode", static_cast<int>((level == 0 ? f * 0.15 : 0.15 + 0.15 * f) * 1000.0), 1000);
+            };
+            if (!extract_sdf_grid(query, go, &grid, error)) return false;
+            result->grid_points_per_level = grid.queried_per_level;
+        } else {
+            grid.n = 512;
+        }
+        RefineOptions ro;
+        ro.bounds = GeometryConfig::bounds;
+        ro.band_test = gc.band_test;
+        ro.band = gc.band;
+        ro.dilate = gc.dilate;
+        ro.dense = gc.dense;
+        ro.method = gc.dmc ? SurfaceMethod::dmc
+                  : gc.mc == MarchingCubesMethod::classic ? SurfaceMethod::mc_classic
+                  : gc.mc == MarchingCubesMethod::classic_join_inside ? SurfaceMethod::mc_join : SurfaceMethod::mc_lewiner;
+        ro.iso_level = gc.iso;
+        ro.inside_positive = false;
+        const double base = gc.dense ? 0.0 : 0.3;
+        ro.progress = [&](std::size_t done, std::size_t total) {
+            const double f = total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 1.0;
+            report("decode", static_cast<int>((base + (1.0 - base) * f) * 1000.0), 1000);
+        };
+        RefineStats rs;
+        const auto t_mesh = Clock::now();
+        if (!refine_mesh_blockwise(query, gc.dense ? nullptr : grid.half.data(), grid.n, ro, &mesh, &rs, error)) return false;
+        mesh_seconds = seconds_since(t_mesh);
+        grid.half.clear();
+        grid.half.shrink_to_fit();
+        result->grid_points_per_level.push_back(rs.queried);
+        skipped_quads = rs.skipped_quads;
+        result->seconds_decode = seconds_since(t0);
+        t0 = Clock::now();
+        report("mesh", 0, 3);
+    } else {
+        path_name = gc.dense ? "dense" : "band";
+        SdfGridOptions go;
+        go.levels = resolution >= 512 ? std::vector<int>{256, 512} : std::vector<int>{256};
+        if (gc.dense) go.levels = {go.levels.back()};
+        go.band_test = gc.band_test;
+        go.band = gc.band;
+        go.dilate = gc.dilate;
+        go.chunk = 32768;
+        // Progress in 1/1000 of the decode. The band size is known only when level 1 starts: until
+        // then the coarse grid counts as `coarse_share` (band estimated at 60 % of the coarse
+        // points, measured 30-80 % with the original band); level 1 fills the rest by its points.
+        const bool refine = go.levels.size() > 1;
+        const double coarse_share = refine ? 1.0 / 1.6 : 1.0;
+        go.progress_points = [&](int level, std::size_t done, std::size_t total) {
+            const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
+            const double share = level == 0 ? f * coarse_share : coarse_share + (1.0 - coarse_share) * f;
+            report("decode", static_cast<int>(share * 1000.0), 1000);
+        };
+        SdfGridResult grid;
+        if (!extract_sdf_grid(query, go, &grid, error)) return false;
+        result->seconds_decode = seconds_since(t0);
+        result->grid_points_per_level = grid.queried_per_level;
+        t0 = Clock::now();
+        report("mesh", 0, 3);
+        ScalarGrid sg;
+        sg.half_values = grid.half.data();
+        sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
+        for (int a = 0; a < 3; ++a) { sg.min[a] = -GeometryConfig::bounds; sg.max[a] = GeometryConfig::bounds; }
+        if (gc.dmc) {
+            DmcOptions dop;
+            dop.iso_level = gc.iso;
+            dop.inside_positive = false;
+            mesh = dual_marching_cubes(sg, dop, &skipped_quads);
+        } else {
+            MarchingCubesOptions mo;
+            mo.inside_positive = false;   // the decoder output is negative inside (config.hpp VaeConfig)
+            mo.iso_level = gc.iso;
+            mo.method = gc.mc;
+            mesh = marching_cubes(sg, mo);
+        }
+    }
     report("decode", 1000, 1000);
-    result->seconds_decode = seconds_since(t0);
-    result->grid_points_per_level = grid.queried_per_level;
-
-    // 4. Marching cubes, decimation, export.
-    t0 = Clock::now();
-    report("mesh", 0, 3);
-    ScalarGrid sg;
-    sg.half_values = grid.half.data();
-    sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
-    for (int a = 0; a < 3; ++a) { sg.min[a] = -GeometryConfig::bounds; sg.max[a] = GeometryConfig::bounds; }
-    MarchingCubesOptions mo;
-    mo.inside_positive = false;   // the decoder output is negative inside (config.hpp VaeConfig)
-    mo.method = gc.mc;
-    Mesh mesh = marching_cubes(sg, mo);
-    grid.half.clear();
-    grid.half.shrink_to_fit();
     result->faces_before_decimation = mesh.faces.size();
     const std::vector<std::size_t> parts = component_sizes(mesh);
     result->components = parts.size();
     result->largest_component_share = mesh.faces.empty() ? 0.0 : static_cast<double>(parts.front()) / static_cast<double>(mesh.faces.size());
+    // Open edges before decimation (skipped above 4 M faces: the check needs ~100 bytes per edge).
+    const long long open_before = mesh.faces.size() <= 4000000 ? static_cast<long long>(count_open_edges(mesh)) : -1;
     report("mesh", 1, 3);
     if (cancelled(cancel)) return fail_cancel();
     // The edge collapses (mesh_decimate.cpp) only merge vertices of one component and keep the
@@ -217,11 +396,13 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         std::string q;
         for (std::size_t k : result->grid_points_per_level) q += (q.empty() ? "" : "+") + std::to_string(k);
         std::fprintf(stderr,
-                     "triposg: geometry band=%s dilate=%d mc=%s dense=%d queries=%s faces=%zu components=%zu largest=%.4f "
-                     "decimated_faces=%zu decimated_components=%zu decode_s=%.1f mesh_s=%.1f\n",
-                     gc.band_test == SdfBandTest::sigmoid_fp16 ? "sigmoid" : "logit1", gc.dilate, mc_name(gc.mc), gc.dense ? 1 : 0,
-                     q.c_str(), result->faces_before_decimation, result->components, result->largest_component_share,
-                     mesh.faces.size(), component_sizes(mesh).size(), result->seconds_decode, seconds_since(t0));
+                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g queries=%s faces=%zu components=%zu "
+                     "largest=%.4f open_edges=%lld skipped_quads=%zu decimated_faces=%zu decimated_components=%zu decode_s=%.1f "
+                     "blockmesh_s=%.1f mesh_s=%.1f\n",
+                     path_name.c_str(), resolution, gc.band_test == SdfBandTest::sigmoid_fp16 ? "sigmoid" : "logit1", gc.dilate, mc_name(gc),
+                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), q.c_str(), result->faces_before_decimation, result->components,
+                     result->largest_component_share, open_before, skipped_quads, mesh.faces.size(), component_sizes(mesh).size(),
+                     result->seconds_decode, mesh_seconds, seconds_since(t0));
         std::fflush(stderr);
     }
     result->vertices = mesh.vertices.size();
