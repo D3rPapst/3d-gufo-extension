@@ -57,6 +57,8 @@ struct GenerateResult {
     float bbox_min[3] = {0, 0, 0}, bbox_max[3] = {0, 0, 0};
     double volume = 0;
     bool closed = false;
+    std::size_t nonmanifold_edges = 0, components = 0;   // of the exported surface (before seam duplication)
+    int remesh_resolution = 0;   // grid of the narrow-band remesh (0 = raw dual-grid surface)
     int resolution = 512;        // grid actually used (1536 may step down under the token cap)
     std::size_t tokens = 0;      // tokens of the last shape flow (cascade: high-resolution tokens)
     int views = 1;
