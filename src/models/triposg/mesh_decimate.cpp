@@ -104,15 +104,59 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
     std::vector<std::uint32_t> version(nv, 0);
     std::vector<bool> vertex_alive(nv, true);
 
+    const bool cumesh_cost = options.memoryless || options.edge_length_weight > 0 || options.skinny_weight > 0;
+    // Mean (1 - shape quality) of the surviving faces around a and b with the merged vertex at p
+    // (quality 4 sqrt(3) area / sum of squared sides: 1 for equilateral); +inf if one flips.
+    auto skinny = [&](std::uint32_t a, std::uint32_t b, const std::array<double, 3>& p) {
+        double sum = 0;
+        int n = 0;
+        for (auto v : {a, b})
+            for (auto fi : vertex_faces[v]) {
+                if (!face_alive[fi]) continue;
+                const auto& f = faces[fi];
+                const bool has_a = f[0] == a || f[1] == a || f[2] == a, has_b = f[0] == b || f[1] == b || f[2] == b;
+                if ((has_a && has_b) || (v == b && has_a)) continue;   // removed, or already counted from a
+                std::array<double, 3> q[3] = {pos[f[0]], pos[f[1]], pos[f[2]]};
+                for (int k = 0; k < 3; ++k) if (f[static_cast<std::size_t>(k)] == v) q[k] = p;
+                const double ux = q[1][0] - q[0][0], uy = q[1][1] - q[0][1], uz = q[1][2] - q[0][2];
+                const double vx = q[2][0] - q[0][0], vy = q[2][1] - q[0][1], vz = q[2][2] - q[0][2];
+                const double wx = q[2][0] - q[1][0], wy = q[2][1] - q[1][1], wz = q[2][2] - q[1][2];
+                const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                const double area = 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+                double den = ux * ux + uy * uy + uz * uz + vx * vx + vy * vy + vz * vz + wx * wx + wy * wy + wz * wz;
+                if (den < 1e-30) den = 1e-30;
+                sum += 1.0 - std::clamp(4.0 * std::sqrt(3.0) * area / den, 0.0, 1.0);
+                ++n;
+            }
+        return n ? sum / n : 0.0;
+    };
     auto collapse_cost = [&](std::uint32_t a, std::uint32_t b, std::array<double, 3>* best) {
-        Quadric q = quadric[a];
-        q += quadric[b];
+        Quadric q;
+        if (options.memoryless) {   // planes of the faces currently around a and b
+            for (auto v : {a, b})
+                for (auto fi : vertex_faces[v]) {
+                    if (!face_alive[fi]) continue;
+                    const auto& f = faces[fi];
+                    if (v == b && (f[0] == a || f[1] == a || f[2] == a)) continue;   // counted from a
+                    double n[3], dd;
+                    if (plane(fi, n, &dd)) q.add_plane(n[0], n[1], n[2], dd, 1.0);
+                }
+        } else {
+            q = quadric[a];
+            q += quadric[b];
+        }
         const std::array<double, 3> mid = {(pos[a][0] + pos[b][0]) / 2, (pos[a][1] + pos[b][1]) / 2, (pos[a][2] + pos[b][2]) / 2};
         const std::array<std::array<double, 3>, 3> options3 = {pos[a], pos[b], mid};
         double best_cost = 1e300;
         for (const auto& p : options3) {
             const double c = q.eval(p[0], p[1], p[2]);
             if (c < best_cost) { best_cost = c; *best = p; }
+        }
+        if (cumesh_cost) {
+            const double l2 = (pos[a][0] - pos[b][0]) * (pos[a][0] - pos[b][0]) + (pos[a][1] - pos[b][1]) * (pos[a][1] - pos[b][1]) +
+                              (pos[a][2] - pos[b][2]) * (pos[a][2] - pos[b][2]);
+            best_cost = std::max(best_cost, 0.0) + options.edge_length_weight * l2;
+            if (options.skinny_weight > 0) best_cost += options.skinny_weight * skinny(a, b, *best) * l2;
         }
         return best_cost;
     };
@@ -143,7 +187,13 @@ Mesh decimate(const Mesh& input, const DecimateOptions& options) {
         if (!vertex_alive[a] || !vertex_alive[b] || version[a] + version[b] != c.version) continue;
         if (c.cost > error_limit) break;
         std::array<double, 3> target;
-        collapse_cost(a, b, &target);
+        const double now = collapse_cost(a, b, &target);
+        // Memoryless costs also change when a neighbour moves (its version is not part of the
+        // key): re-queue an edge that got noticeably more expensive since it was pushed.
+        if (cumesh_cost && now > c.cost * 1.0001 + 1e-30) {
+            heap.push({now, a, b, c.version});
+            continue;
+        }
         // Link condition (manifold preservation): the vertices adjacent to both a and b
         // must be exactly the third vertices of the faces shared by the edge (a, b).
         {
