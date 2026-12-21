@@ -63,10 +63,69 @@ manifold meshes closed and manifold).
 | `GUFO_TRELLIS2_REMESH_MAX_RES` | `1024` | remesh grid cap (`0` = the decoder grid, 1536 for `resolution: 1536`) |
 | `GUFO_TRELLIS2_DUMP_RAW` | unset | writes the raw mesh (GTRM, see `remesh.hpp`) for `remesh_test` |
 
+**Decimation.** The original simplifies with CuMesh `simplify` (`thresh` sweep, cost = quadric of
+the planes currently around the edge + `1e-2 * length^2` + `1e-3 * skinny * length^2`, midpoint).
+The worker uses the same cost terms in its greedy edge collapse (memoryless quadric, length and
+skinny terms, link condition and flip check as before) with a length weight of 0.1: with the
+classic accumulated quadric (2.2.31) smooth parts such as the head or the trouser legs ended as
+few large flat triangles while the hair kept the budget. Measured on a real 512 figure (2.48 M
+remeshed faces -> 200 k): share of the area covered by the largest 10 % of the triangles 48.9 %
+(classic) -> 25.1 %, longest edge 59 -> 24 cells of 1/1024, face normal error against the dense
+surface unchanged (4.1-4.2 degrees area-weighted); about 1.6 times the decimation time.
+Note that the decoder surface itself is faceted in places (flat patches on the head, also in the
+raw dual-grid mesh); the decimation does not add these.
+
+**Normals.** The GLB normals are computed across UV seams (the copies of a vertex on different
+charts share the faces of the welded vertex), with a crease angle of 60 degrees
+(`GUFO_TRELLIS2_NORMAL_CREASE`, 180 = fully smooth like the original). Before, every chart border
+of the box unwrap was a crease (seam copies 18.7 degrees apart on average, p90 42 degrees, on the
+1024 figure), which shows as blocks in three.js.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GUFO_TRELLIS2_DECIMATE` | CuMesh-like | `classic` = accumulated quadric (2.2.31) |
+| `GUFO_TRELLIS2_DECIMATE_LENGTH` | `0.1` | weight of the edge length term (CuMesh: 0.01) |
+| `GUFO_TRELLIS2_NORMAL_CREASE` | `60` | crease angle of the GLB normals in degrees |
+
 The job telemetry carries `mesh: {remesh_resolution, open_edges, nonmanifold_edges, components}`.
 Measured on the CPU of the 64 GB Strix Halo (OpenMP, 16 threads) with a 512 figure: remesh
 2.9 M faces in 3-4 s, decimation to 500 000 faces 23 s; at 1024 the remesh of a 0.6 M-face input
 took 28 s and 0.7 GB.
+
+## Texture baking
+
+With `texture_size > 0` the final mesh is unwrapped (box projection, see `texture_bake.hpp`) and
+the texture decoder's voxel attributes (base colour, metallic, roughness, alpha; decoder output
+`x * 0.5 + 0.5`) are baked into a base colour and a metallic-roughness texture (G roughness,
+B metallic). As in `o_voxel.postprocess.to_glb`:
+
+- every texel position is first projected onto the **raw decoder surface** (the original uses
+  cuBVH `unsigned_distance` on the mesh it got from the decoder) and the attributes are sampled
+  there trilinearly (voxel centres at `(c + 0.5) / res - 0.5`, normalised over the active corners,
+  like flex_gemm `grid_sample_3d`). The remeshed surface lies one cell outside the voxels; sampling
+  there hit no active corner for about 10 % of the positions (nearest-voxel fallback, blocky
+  colours) and otherwise only the outermost voxel layer;
+- values are clipped to [0, 1] after the interpolation, no gamma conversion (the values are
+  written as they come, the glTF base colour texture is read as sRGB by viewers, as for the
+  original);
+- empty texels are filled: 8 texels of dilation around the charts, then a pull-push fill of the
+  whole atlas (the original runs `cv2.inpaint` over every empty texel). Black background would
+  bleed into the mip levels and darken the model when seen from a distance;
+- the material is `metallicFactor 1`, `roughnessFactor 1` with the textures, i.e. the model's
+  metallic prediction is used unchanged, as in the original.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GUFO_TRELLIS2_TEX_PROJECT` | on | `0` samples at the exported surface (before 0.3.2) |
+| `GUFO_TRELLIS2_METALLIC_SCALE` | `1` | multiplies the baked metallic channel (0..1), for checks |
+| `GUFO_TRELLIS2_DUMP_ATTRS` | unset | writes the voxel coordinates and attributes (GTRA, see `texture_bake.hpp`) |
+
+The worker log has a line `texture: ... mean base colour ..., metallic ...` (over all voxels) and
+`bake: ... projected ..., nearest-voxel ..., mean base colour ...` (over the covered texels); the
+telemetry carries the same as `mesh.texture: {size, charts, coverage, projected_texels,
+nearest_voxel_texels, unsampled_texels, voxel_mean, texel_mean}` (means as r g b metallic
+roughness [alpha], 0..1). Keeping the raw surface for the projection costs host RAM: about 26
+bytes per raw face (0.4 GB for the 14.7 M raw faces of a 1536 figure).
 
 **Input images.** Every view first loses small detached alpha islands (8-connected parts of
 alpha > 0 below 0.5 % of the largest): a few stray opaque pixels in the corners otherwise make
