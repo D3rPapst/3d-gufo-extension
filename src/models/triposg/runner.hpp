@@ -57,6 +57,8 @@ struct ObjektRequest {
     // UniRig: skull region follows the head joint 100 %: 1 on, 0 off, -1 by skeleton class
     // (default: on for vroid, off for articulationxl; unirig::default_rigid_head).
     int rig_rigid_head = -1;
+    // UniRig: grammar of a complete humanoid (22 body + 30 hand joints); only with a class that has a parts table.
+    bool rig_full_hands = false;
     // Hunyuan3D Paint (texture an existing mesh): views of the multiview diffusion (6..9), view size
     // (512 / 768), RealESRGAN on the views, metallic / roughness, all references into the reference
     // attention (the original uses only the first).

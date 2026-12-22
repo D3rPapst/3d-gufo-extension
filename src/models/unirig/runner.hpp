@@ -1,5 +1,5 @@
 // UniRig: ObjektRunner (model "unirig": GLB in -> the same GLB with skeleton and skin weights out).
-// Request: `mesh` (GLB, required), `seed`, `rig_class` ("articulationxl" default, "vroid"), `rig_rigid_head`. The HIP
+// Request: `mesh` (GLB, required), `seed`, `rig_class` ("articulationxl" default, "vroid"), `rig_rigid_head`, `rig_full_hands`. The HIP
 // library implements it (runner.cpp); builds without HIP link runner_stub.cpp.
 // Written with AI assistance (Claude Code), 2026-12-20.
 #pragma once

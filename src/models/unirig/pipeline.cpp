@@ -106,6 +106,7 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     d.beams = o.beams;
     d.max_new_tokens = o.max_new_tokens;
     d.seed = o.seed ^ 0x5DEECE66Dull;
+    d.full_hands = o.full_hands;
     d.cancel = o.cancel;
     d.progress = [&](int step, int) { report("tokens", 40 + std::min(step, 600) * 400 / 600); };
     if (!decode_tokens(*decoder, d, &out->tokens, error)) return false;
@@ -115,6 +116,7 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
         return false;
     }
     out->seconds_tokens = since(t0);
+    out->warnings.insert(out->warnings.end(), out->skeleton.warnings.begin(), out->skeleton.warnings.end());
     const Skeleton& sk = out->skeleton;
     const int J = static_cast<int>(sk.joints.size());
     if (cancelled()) return false;

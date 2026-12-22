@@ -24,6 +24,9 @@ struct RigOptions {
     // After skinning: vertices of the skull region get weight 1 on the head joint (see rigid_head()).
     // The server request resolves its default per class (default_rigid_head(): vroid on, articulationxl off).
     bool rigid_head = true;
+    // Complete humanoid (22 body + 30 hand joints, fixed tree) enforced by the grammar; needs a class with a parts
+    // table (vroid). See Grammar::enable_full_hands().
+    bool full_hands = false;
     const std::atomic<bool>* cancel = nullptr;
     // permille of the whole job
     std::function<void(const std::string& phase, int done, int total)> progress;

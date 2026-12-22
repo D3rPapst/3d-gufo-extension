@@ -39,6 +39,7 @@ public:
         o.seed = r.seed;
         if (!r.rig_class.empty()) o.cls = r.rig_class;
         o.rigid_head = r.rig_rigid_head < 0 ? default_rigid_head(o.cls) : r.rig_rigid_head != 0;
+        o.full_hands = r.rig_full_hands;
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
@@ -71,8 +72,9 @@ public:
                       g.skeleton.joints.size(), json_string(g.skeleton.cls).c_str(), g.welded_vertices, g.voxels,
                       g.seconds_prepare, g.seconds_encode, g.seconds_tokens, g.seconds_voxel, g.seconds_skin,
                       g.seconds_reskin, g.seconds_export);
-        out->extra_json = std::string(buf) + ",\"rigid_head\":" + (o.rigid_head ? "true" : "false") + ",\"warnings\":[" +
-                          warnings + "],\"names\":[" + names + "]}";
+        out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +
+                          (o.rigid_head ? "true" : "false") + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +
+                          ",\"warnings\":[" + warnings + "],\"names\":[" + names + "]}";
         return true;
     }
     std::size_t weight_bytes() const override { return skel_->device_bytes() + skin_->device_bytes(); }

@@ -17,6 +17,7 @@
 
 #include "src/core/image/alpha_islands.hpp"
 #include "src/core/mesh/print_ready.hpp"
+#include "src/models/unirig/skeleton.hpp"
 
 namespace gufo::models::gufo3d {
 namespace {
@@ -166,6 +167,8 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
                                        "Skeleton style token: articulationxl (default, any object) or vroid (humanoid with fingers, VRoid bone names)"));
     c.request_options.push_back(Option("rigid_head", OptionType::kBoolean,
                                        "true: the whole head (hair, glasses) follows the head bone 100 %; false = raw network weights. Default: true for vroid, false for articulationxl"));
+    c.request_options.push_back(Option("full_hands", OptionType::kBoolean,
+                                       "true: the skeleton grammar enforces the complete vroid humanoid, 22 body and 30 finger joints (five chains of three per hand). Only with skeleton_class vroid. Default: false"));
     return c;
   }
   if (model == Model::kHy3dPaint) {
@@ -361,6 +364,11 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
       r.rig_class = *v;
     }
     if (const auto* v = Find<bool>(request.options, "rigid_head")) r.rig_rigid_head = *v ? 1 : 0;
+    if (const auto* v = Find<bool>(request.options, "full_hands")) {
+      std::string why;
+      if (*v && !unirig::full_hands_supported(r.rig_class, &why)) return Fail("gufo.full_hands", why, field, error);
+      r.rig_full_hands = *v;
+    }
     r.preview = false;
     r.print_ready = false;
     r.steps = 1;
