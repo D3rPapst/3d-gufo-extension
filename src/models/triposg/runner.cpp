@@ -38,8 +38,8 @@ public:
         out->seconds_mesh = g.seconds_mesh;
         out->print_source = std::move(g.mesh);
         char extra[256];
-        std::snprintf(extra, sizeof extra, "{\"components\":%zu,\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f,\"floaters_removed\":%zu,\"blobs_guarded\":%zu}",
-                      g.components, g.inner_parts_removed, g.inner_area_removed, g.floaters_removed, g.blobs_guarded);
+        std::snprintf(extra, sizeof extra, "{\"components\":%zu,\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f,\"floaters_removed\":%zu,\"blobs_guarded\":%zu,\"bridge_points\":%zu}",
+                      g.components, g.inner_parts_removed, g.inner_area_removed, g.floaters_removed, g.blobs_guarded, g.bridge_points);
         out->extra_json = extra;
         return true;
     }
