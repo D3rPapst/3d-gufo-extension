@@ -58,11 +58,14 @@ struct RefineOptions {
     SurfaceMethod method = SurfaceMethod::mc_lewiner;
     float iso_level = 0.f;             // surface at value = iso_level; band and sign tests use (value - level)
     bool inside_positive = false;      // TripoSG decoder: negative inside
-    // Local level: additionally raise the level by up to local_iso where the coarse grid has a
-    // "near-miss" (a value 0 < v < local_iso that is a sharp local minimum along an axis, second
-    // difference > max(0.25, local_iso): a thin shell whose field just misses the surface). The raise is a smooth weight (1 within 2 coarse cells of
-    // such a point, fading over one more), so the extracted field stays continuous. 0 = off.
+    // Local level: additionally raise the level by up to local_iso on small flat plateaus just above
+    // the surface (0 < v <= local_iso, gradient < local_grad per coarse cell, 26-connected parts of at
+    // most local_max_points coarse points): thin shells whose field hovers just above 0, like a rolled
+    // trouser hem. The raise is a smooth weight (1 within 2 coarse cells, fading over one more), so the
+    // extracted field stays continuous. 0 = off.
     float local_iso = 0.f;
+    float local_grad = 0.3f;
+    std::size_t local_max_points = 50000;
     std::function<void(std::size_t blocks_done, std::size_t blocks_total)> progress;
 };
 
@@ -72,7 +75,8 @@ struct RefineStats {
     std::size_t band_cells = 0;        // coarse band cells (after dilation)
     std::size_t blocks = 0, blocks_meshed = 0;
     std::size_t skipped_quads = 0;     // DMC quads without four valid cells
-    std::size_t near_miss_points = 0;  // coarse points that triggered the local level
+    std::size_t near_miss_points = 0;  // coarse plateau points that raise the local level
+    std::size_t plateau_parts = 0, plateau_parts_skipped = 0;  // plateau parts used / too large
 };
 
 // coarse_half: nc^3 samples (index (x * nc + y) * nc + z) on [-bounds, bounds]; may be null with
