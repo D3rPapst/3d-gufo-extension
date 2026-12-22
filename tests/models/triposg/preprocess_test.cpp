@@ -139,12 +139,56 @@ void ResizeTest() {
     Expect(down[3 * 3] < 60 && down[4 * 3] > 195, "edge pixels lean to their side (" + std::to_string(down[3 * 3]) + "," + std::to_string(down[4 * 3]) + ")");
 }
 
+// gufo.image_size: the options for 448 / 518 keep the 256 -> 224 ratio, 224 is the default path
+// bit for bit, and the larger sizes give [3, size, size] of the same crop.
+void ImageSizeTest() {
+    const tp::PreprocessOptions d, a = tp::preprocess_options_for(224), b = tp::preprocess_options_for(448), c = tp::preprocess_options_for(518),
+                                z = tp::preprocess_options_for(0);
+    Expect(a.resize_shortest == d.resize_shortest && a.crop == d.crop && a.padding_ratio == d.padding_ratio, "224: the default options");
+    Expect(z.resize_shortest == 256 && z.crop == 224, "0: the default options");
+    Expect(b.resize_shortest == 512 && b.crop == 448, "448: resize 512, crop 448");
+    Expect(c.resize_shortest == 592 && c.crop == 518, "518: resize 592, crop 518");
+    const int w = 300, h = 200;
+    auto img = Rgba(w, h, 0, 0, 0, 0);
+    Paint(img, w, 40, 70, 140, 130, 200, 30, 30, 255);
+    Paint(img, w, 45, 72, 70, 90, 10, 120, 240, 255);
+    tp::Preprocessed base, same, big;
+    std::string error;
+    Expect(tp::preprocess_rgba(img.data(), w, h, &base, &error) && tp::preprocess_rgba(img.data(), w, h, &same, &error, a),
+           "224 preprocess ok: " + error);
+    Expect(base.pixels == same.pixels && base.square == same.square, "image_size 224 is bit-identical to the default call");
+    const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
+    const float scale = static_cast<float>(0.00392156862745098);
+    for (int size : {448, 518}) {
+        Expect(tp::preprocess_rgba(img.data(), w, h, &big, &error, tp::preprocess_options_for(size)), "preprocess ok at " + std::to_string(size) + ": " + error);
+        const std::size_t S = static_cast<std::size_t>(size);
+        Expect(big.pixels.size() == 3 * S * S, "output [3," + std::to_string(size) + "," + std::to_string(size) + "]");
+        if (big.pixels.size() != 3 * S * S) continue;
+        Expect(big.square == base.square, "the square before the resize does not depend on the size");
+        for (int ch = 0; ch < 3; ++ch) {
+            const std::uint8_t colour = ch == 0 ? 200 : 30;
+            const float got = big.pixels[(static_cast<std::size_t>(ch) * S + S / 2) * S + S / 2];
+            Expect(std::fabs(got - (static_cast<float>(colour) * scale - mean[ch]) / sd[ch]) < 1e-5f, "centre pixel, size " + std::to_string(size));
+            Expect(std::fabs(big.pixels[static_cast<std::size_t>(ch) * S * S] - (255.f * scale - mean[ch]) / sd[ch]) < 1e-5f,
+                   "corner white, size " + std::to_string(size));
+        }
+        // Same view at a finer scale: the mean over the image stays close to the 224 one.
+        double m0 = 0, m1 = 0;
+        for (float v : base.pixels) m0 += v;
+        for (float v : big.pixels) m1 += v;
+        m0 /= static_cast<double>(base.pixels.size());
+        m1 /= static_cast<double>(big.pixels.size());
+        Expect(std::fabs(m0 - m1) < 0.02, "same crop at size " + std::to_string(size) + " (mean " + std::to_string(m0) + " / " + std::to_string(m1) + ")");
+    }
+}
+
 }  // namespace
 
 int main() {
     AlphaRuleTest();
     BoundingBoxAndPaddingTest();
     ResizeTest();
+    ImageSizeTest();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

@@ -7,6 +7,7 @@
 #include <cstddef>
 
 #include "src/models/gufo3d/tensor_file.hpp"
+#include "src/models/triposg/dinov2_positions.hpp"
 
 namespace gufo::triposg {
 namespace {
@@ -81,6 +82,10 @@ bool Dinov2Weights::Load(const std::filesystem::path& file, Dinov2Weights* out, 
               static_cast<std::size_t>(out->tokens()) * W, &out->positions) ||
         !read("layernorm.weight", W, &out->final_ln_w) || !read("layernorm.bias", W, &out->final_ln_b))
         return false;
+    out->trained_positions.clear();
+    if (grid != Cfg::trained_grid && tf.Has("embeddings.position_embeddings") &&
+        !read("embeddings.position_embeddings", static_cast<std::size_t>(Cfg::trained_positions) * W, &out->trained_positions))
+        return false;
     out->layers.resize(Cfg::layers);
     for (int i = 0; i < Cfg::layers; ++i) {
         Layer& l = out->layers[static_cast<std::size_t>(i)];
@@ -150,6 +155,20 @@ bool Dinov2Weights::Validate(std::string* error) const {
             l.fc2_w.size() != W * Cfg::mlp || l.fc2_b.size() != W || l.ls2.size() != W)
             return bad("layer");
     }
+    return true;
+}
+
+bool Dinov2Weights::SetGrid(int new_grid, std::string* error) {
+    if (new_grid == grid) return true;
+    if (loaded_grid == 0) {
+        loaded_grid = grid;
+        loaded_positions = positions;
+    }
+    std::vector<float> table;
+    if (!dinov2_positions_for_grid(new_grid, loaded_positions, loaded_grid, trained_positions, Cfg::trained_grid, Cfg::width, &table, error))
+        return false;
+    positions = std::move(table);
+    grid = new_grid;
     return true;
 }
 

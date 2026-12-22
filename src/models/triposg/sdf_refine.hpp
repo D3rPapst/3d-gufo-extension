@@ -77,6 +77,22 @@ struct RefineOptions {
     float blob_min_value = -1.5f;
     float blob_min_ratio = 0.3f;
     int blob_max_radius = 12;
+    // Bridge guard for the local level: a plateau point that lies in a narrow open gap between two
+    // solid bodies (spread fingers, an arm next to the body) is the ridge of that gap, not a shell
+    // the decoder nearly predicted; raising the level there fills the gap (webbed fingers). Along
+    // the 13 lattice directions (both ways) a point bridges when (1) in one direction both sides
+    // hit the inside within bridge_gap coarse steps and reach a value below -bridge_wall within two
+    // more steps (two solid walls; hem and jacket shells stay shallower), and (2) in one direction
+    // both sides reach a value above bridge_open within bridge_reach steps without crossing the
+    // inside (the gap is open to the outside on two opposite sides; the space behind a hem is not).
+    // Such points do not raise the level, and the weights fade out around them (0 within
+    // bridge_radius coarse cells, full again 2 cells further out).
+    bool bridge_guard = true;
+    int bridge_gap = 3;
+    float bridge_wall = 0.6f;
+    float bridge_open = 3.f;
+    int bridge_reach = 8;
+    float bridge_radius = 3.f;
     std::function<void(std::size_t blocks_done, std::size_t blocks_total)> progress;
 };
 
@@ -89,6 +105,8 @@ struct RefineStats {
     std::size_t near_miss_points = 0;  // coarse plateau points that raise the local level
     std::size_t plateau_parts = 0, plateau_parts_skipped = 0;  // plateau parts used / too large
     std::size_t blobs_guarded = 0;     // blobs kept at the base level (blob guard)
+    std::size_t bridge_points = 0;     // plateau points in an open gap between two bodies (bridge guard), not raised
+    std::size_t plateau_parts_bridging = 0;  // plateau parts with at least one such point
 };
 
 // coarse_half: nc^3 samples (index (x * nc + y) * nc + z) on [-bounds, bounds]; may be null with

@@ -26,6 +26,9 @@ struct GenerateOptions {
     int preview_size = 384;
     bool keep_mesh = false;    // hand the exported mesh back in GenerateResult::mesh (print-ready step)
     bool remove_inner_parts = true;  // drop parts enclosed by the largest part before decimation (mesh_inner.hpp)
+    // Experimental, not what the model was trained with (docs/models/triposg.md "Input size"):
+    int image_size = 224;      // DINOv2 input: 224 (the original's, 257 image tokens), 448 (1025) or 518 (1370)
+    int num_tokens = 2048;     // latent tokens: 2048 (the original's default) or 4096
 };
 
 struct GenerateResult {
@@ -43,6 +46,8 @@ struct GenerateResult {
     double inner_area_removed = 0;                    // their share of the surface area
     std::size_t floaters_removed = 0;                 // loose parts < 0.5 % of the largest part's faces
     std::size_t blobs_guarded = 0;                    // near-zero blobs kept out of the local level
+    std::size_t bridge_points = 0;                    // plateau points in an open gap between two bodies, not raised
+    int image_size = 0, image_tokens = 0, latent_tokens = 0;   // conditioning actually used
     gufo::mesh::PrintMesh mesh;      // with keep_mesh: the exported mesh (glTF frame, no colours)
 };
 

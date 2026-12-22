@@ -30,11 +30,16 @@ struct Dinov2Weights {
     std::vector<float> cls;                 // [1024]
     std::vector<float> patch_w, patch_b;    // [1024, 3*14*14], [1024]
     std::vector<float> positions;           // [tokens(), 1024] (TripoSG: 224 px table, Hunyuan3D: 518 px)
+    // The trained 518 px table [1370, 1024] ("embeddings.position_embeddings") when the file has one
+    // next to the baked table (TripoSG); the source for other input sizes (dinov2_positions.hpp).
+    std::vector<float> trained_positions;
     int grid = DinoConfig::grid;            // patches per side (16 at 224 px, 37 at 518 px)
     int tokens() const { return 1 + grid * grid; }
     int image_size() const { return grid * DinoConfig::patch; }
     std::vector<float> final_ln_w, final_ln_b;
     std::vector<Layer> layers;              // 24
+    std::vector<float> loaded_positions;    // the table Load read, with loaded_grid (SetGrid's way back)
+    int loaded_grid = 0;
 
     // Reads the "dino." tensors of a converted file (BF16 matrices are widened); the position
     // table is "dino.embeddings.position_embeddings_<grid * 14>".
@@ -43,6 +48,9 @@ struct Dinov2Weights {
     // Deterministic pseudo-random weights for tests (LayerNorm weights 1, biases 0).
     static Dinov2Weights Random(std::uint32_t seed, float scale = 0.02f, int layers = DinoConfig::layers);
     bool Validate(std::string* error) const;
+    // Switches the input size (patches per side): replaces `positions` (dinov2_positions_for_grid;
+    // the loaded table is kept for the way back). 16 after Load is a no-op.
+    bool SetGrid(int new_grid, std::string* error);
     std::size_t parameter_count() const;
 };
 
@@ -59,6 +67,10 @@ public:
     ~Dinov2Hip();
     static std::unique_ptr<Dinov2Hip> Create(const Dinov2Weights& weights, std::string* error);
     bool Encode(const float* pixels, std::vector<float>* tokens, std::string* error);
+    // Another input size: `positions` [1 + grid * grid, 1024]; re-uploads the table and resizes the
+    // work buffers (the layer weights stay). A no-op when the grid is already set.
+    bool SetGrid(int grid, const std::vector<float>& positions, std::string* error);
+    int grid() const;
     std::size_t device_bytes() const;
 
 private:

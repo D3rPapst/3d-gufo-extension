@@ -225,6 +225,34 @@ std::unique_ptr<Dinov2Hip> Dinov2Hip::Create(const Dinov2Weights& w, std::string
     return std::unique_ptr<Dinov2Hip>(new Dinov2Hip(std::move(impl)));
 }
 
+int Dinov2Hip::grid() const { return impl_->grid; }
+
+bool Dinov2Hip::SetGrid(int grid, const std::vector<float>& positions, std::string* error) {
+    Impl& m = *impl_;
+    if (grid == m.grid) return true;
+    const int T = 1 + grid * grid;
+    const std::size_t TD = static_cast<std::size_t>(T) * kDim;
+    if (grid < 1 || positions.size() != TD) {
+        SetError(error, "TripoSG DINOv2: position table does not match the grid");
+        return false;
+    }
+    // The position table is the only weight that depends on the grid; keep the weight total right.
+    m.device_bytes -= m.positions.bytes();
+    if (!m.positions.Upload(positions, error)) return false;
+    m.device_bytes += m.positions.bytes();
+    if (!m.rows.Allocate(static_cast<std::size_t>(T - 1) * kPatchValues * 4, error) || !m.hidden.Allocate(TD * 4, error) ||
+        !m.normed.Allocate(TD * 4, error) || !m.qkv.Allocate(TD * 3 * 4, error) ||
+        !m.scores.Allocate(static_cast<std::size_t>(Cfg::heads) * T * T * 4, error) || !m.attn.Allocate(TD * 4, error) ||
+        !m.linear.Allocate(TD * 4, error) || !m.mlp.Allocate(static_cast<std::size_t>(T) * Cfg::mlp * 4, error) ||
+        !m.output.Allocate(TD * 4, error)) {
+        m.grid = 0;  // table and buffers no longer match: the next SetGrid starts over
+        return false;
+    }
+    m.grid = grid;
+    m.tokens = T;
+    return true;
+}
+
 bool Dinov2Hip::Encode(const float* pixels, std::vector<float>* tokens, std::string* error) {
     Impl& m = *impl_;
     const int T = m.tokens;

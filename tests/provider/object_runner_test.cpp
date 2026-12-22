@@ -140,6 +140,7 @@ void TestCapabilities() {
   Expect(tripo.formats.size() == 2 && tripo.formats[0] == "glb" && tripo.formats[1] == "stl", "formats glb (default), stl");
   Expect(HasOption(tripo, "resolution") && HasOption(tripo, "print_height_mm"), "triposg options");
   Expect(!HasOption(tripo, "view_2") && !HasOption(tripo, "mesh") && !HasOption(tripo, "texture"), "triposg has no trellis/hi3d options");
+  Expect(HasOption(tripo, "image_size") && HasOption(tripo, "num_tokens"), "triposg: image_size, num_tokens");
   const auto trellis = g::CapabilitiesFor(g::Model::kTrellis2);
   Expect(!trellis.guidance, "trellis2 has no guidance");
   Expect(HasOption(trellis, "view_2") && HasOption(trellis, "view_4") && HasOption(trellis, "multi_mode") && HasOption(trellis, "texture"),
@@ -190,6 +191,17 @@ void TestValidation() {
   Expect(Invalid(*tripo, r) == "gufo.print_height_mm", "height < 1 mm");
   r = Request(); r.options.emplace("print_ready", true); r.options.emplace("print_eye_ratio", 0.2);
   Expect(Invalid(*tripo, r) == "gufo.print_eye_ratio", "eye ratio < 0.5");
+
+  r = Request(); r.options.emplace("image_size", std::int64_t{336});
+  Expect(Invalid(*tripo, r) == "gufo.image_size", "image_size 336 not offered");
+  for (std::int64_t size : {224, 448, 518}) {
+    r = Request(); r.options.emplace("image_size", size);
+    Expect(Invalid(*tripo, r) == "<accepted>", "image_size " + std::to_string(size));
+  }
+  r = Request(); r.options.emplace("num_tokens", std::int64_t{3000});
+  Expect(Invalid(*tripo, r) == "gufo.num_tokens", "num_tokens 3000 not offered");
+  r = Request(); r.options.emplace("num_tokens", std::int64_t{4096}); r.options.emplace("image_size", std::int64_t{518});
+  Expect(Invalid(*tripo, r) == "<accepted>", "num_tokens 4096 with image_size 518");
 
   const auto hi3d = Make(g::Model::kHi3d, &seen);
   Expect(Invalid(*hi3d, Request()) == "gufo.mesh", "hi3d needs a mesh");

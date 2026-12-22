@@ -204,6 +204,46 @@ std::size_t guard_blobs(std::size_t nc, const Value& value, float local_iso, std
     return guarded;
 }
 
+// Local level, bridge guard (see RefineOptions::bridge_guard): true if the coarse point lies in a
+// narrow gap between two solid walls that is open to the outside on two opposite sides. value(i):
+// coarse value relative to the base level (negative inside). Points off the grid count as outside.
+constexpr float kBridgeRamp = 2.f;  // coarse cells over which the weight returns around a bridging point
+
+template <class Value>
+bool bridges_gap(std::size_t nc, const Value& value, std::size_t x, std::size_t y, std::size_t z, int gap, float wall, float open, int reach) {
+    static const int dirs[13][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1},
+                                    {0, 1, 1}, {0, 1, -1}, {1, 1, 1}, {1, 1, -1}, {1, -1, 1}, {-1, 1, 1}};
+    const long n = static_cast<long>(nc);
+    const int steps = std::max(reach, gap + 2);
+    bool walled = false, through = false;
+    for (const auto& d : dirs) {
+        bool deep[2] = {false, false}, out[2] = {false, false};
+        for (int s = 0; s < 2; ++s) {
+            const long sg = s ? -1 : 1;
+            bool hit = false, blocked = false;
+            for (int k = 1; k <= steps; ++k) {
+                const long xx = static_cast<long>(x) + sg * k * d[0], yy = static_cast<long>(y) + sg * k * d[1], zz = static_cast<long>(z) + sg * k * d[2];
+                if (xx < 0 || yy < 0 || zz < 0 || xx >= n || yy >= n || zz >= n) {
+                    if (!blocked && k <= reach) out[s] = true;
+                    break;
+                }
+                const float v = value(idx3(nc, static_cast<std::size_t>(xx), static_cast<std::size_t>(yy), static_cast<std::size_t>(zz)));
+                if (v < 0.f) {
+                    blocked = true;
+                    if (k <= gap) hit = true;
+                }
+                if (hit && k <= gap + 2 && v < -wall) deep[s] = true;
+                if (!blocked && k <= reach && v > open) out[s] = true;
+                if (k >= gap + 2 && (blocked || out[s])) break;
+            }
+        }
+        walled |= deep[0] && deep[1];
+        through |= out[0] && out[1];
+        if (walled && through) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 void nudge_off_level(std::vector<std::uint16_t>* half, float level, float margin) {
@@ -432,8 +472,24 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
         std::unordered_map<std::uint32_t, std::size_t> part_size;
         for (std::uint32_t i = 0; i < parent.size(); ++i) ++part_size[findp(i)];
         std::vector<std::uint8_t> mark(nc * nc * nc, 0);
-        for (std::uint32_t i = 0; i < parent.size(); ++i)
-            if (part_size[findp(i)] <= o.local_max_points) { mark[pts[i]] = 1; ++st.near_miss_points; }
+        // Bridge guard: plateau points on the ridge of an open gap between two bodies do not raise the
+        // level (see RefineOptions::bridge_guard).
+        std::vector<std::uint64_t> bridge;
+        std::unordered_set<std::uint32_t> bridge_parts;
+        auto base = [&](std::size_t i) { return rel(ScalarGrid::half_to_float(coarse[i]), o.iso_level); };
+        for (std::uint32_t i = 0; i < parent.size(); ++i) {
+            if (part_size[findp(i)] > o.local_max_points) continue;
+            if (o.bridge_guard && bridges_gap(nc, base, static_cast<std::size_t>(pts[i] / (nc * nc)), static_cast<std::size_t>((pts[i] / nc) % nc),
+                                              static_cast<std::size_t>(pts[i] % nc), o.bridge_gap, o.bridge_wall, o.bridge_open, o.bridge_reach)) {
+                bridge.push_back(pts[i]);
+                bridge_parts.insert(findp(i));
+                continue;
+            }
+            mark[pts[i]] = 1;
+            ++st.near_miss_points;
+        }
+        st.bridge_points = bridge.size();
+        st.plateau_parts_bridging = bridge_parts.size();
         for (const auto& [root, n] : part_size) (n <= o.local_max_points ? st.plateau_parts : st.plateau_parts_skipped) += 1;
         std::vector<std::uint64_t>().swap(pts);
         std::vector<std::uint32_t>().swap(parent);
@@ -457,6 +513,30 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                         at(i) = static_cast<std::uint8_t>(std::lround((l + line[i] + r) / 3.f));
                     }
                 }
+        // Bridge guard: no raise around the bridging points either (the neighbouring plateau points of
+        // the same gap would fill it otherwise); smooth fade as for the blob guard.
+        if (!bridge.empty()) {
+            const float clear = std::max(0.f, o.bridge_radius), far = clear + kBridgeRamp;
+            const long pad = static_cast<long>(std::ceil(far)), n = static_cast<long>(nc);
+            std::unordered_map<std::uint64_t, float> d2;  // squared distance to the nearest bridging point
+            for (std::uint64_t p : bridge) {
+                const long px = static_cast<long>(p / (nc * nc)), py = static_cast<long>((p / nc) % nc), pz = static_cast<long>(p % nc);
+                for (long x = std::max(0L, px - pad); x <= std::min(n - 1, px + pad); ++x)
+                    for (long y = std::max(0L, py - pad); y <= std::min(n - 1, py + pad); ++y)
+                        for (long z = std::max(0L, pz - pad); z <= std::min(n - 1, pz + pad); ++z) {
+                            const std::uint64_t j = idx3(nc, static_cast<std::size_t>(x), static_cast<std::size_t>(y), static_cast<std::size_t>(z));
+                            if (lw[j] == 0) continue;
+                            const float dd = static_cast<float>((x - px) * (x - px) + (y - py) * (y - py) + (z - pz) * (z - pz));
+                            if (dd >= far * far) continue;
+                            const auto [it, fresh] = d2.try_emplace(j, dd);
+                            if (!fresh) it->second = std::min(it->second, dd);
+                        }
+            }
+            for (const auto& [j, dd] : d2) {
+                const float fade = std::clamp((std::sqrt(dd) - clear) / kBridgeRamp, 0.f, 1.f);
+                lw[j] = static_cast<std::uint8_t>(std::lround(fade * static_cast<float>(lw[j])));
+            }
+        }
         // Blob guard: a small near-zero blob floating next to the body sits in the same flat field and
         // would be inflated and fused to it (a lump); keep the level at the base around such blobs.
         if (o.blob_guard)

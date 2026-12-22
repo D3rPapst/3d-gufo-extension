@@ -218,6 +218,13 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
                        "Simplify the final mesh to at most this many faces (default 4000000 like the original, 10000..5000000, 0 = keep all)"));
   else
     o.push_back(Option("max_faces", OptionType::kInteger, "Decimate the mesh to at most this many faces (default 200000, 0 = keep all)"));
+  if (model == Model::kTriposg) {
+    o.push_back(Option("image_size", OptionType::kInteger,
+                       "Experimental: size of the image the DINOv2 encoder sees, 224 (default, as the original), 448 or 518; "
+                       "the model was not trained with the larger sizes, results may be better or worse"));
+    o.push_back(Option("num_tokens", OptionType::kInteger,
+                       "Experimental: latent tokens, 2048 (default, as trained) or 4096 (about four times the sampling time)"));
+  }
   if (model == Model::kTrellis2) {
     o.push_back(Option("texture", OptionType::kBoolean,
                        "Run the texture flow (needs a server started with --trellis2-texture)"));
@@ -441,6 +448,17 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
       return Fail("gufo.resolution", "gufo.resolution must be " + list + " for " + ModelId(), field, error);
     }
     r.resolution = static_cast<int>(*v);
+  }
+  if (model_ == Model::kTriposg) {
+    if (const auto* v = Find<std::int64_t>(o, "image_size")) {
+      if (*v != 224 && *v != 448 && *v != 518)
+        return Fail("gufo.image_size", "gufo.image_size must be 224, 448 or 518", field, error);
+      r.image_size = static_cast<int>(*v);
+    }
+    if (const auto* v = Find<std::int64_t>(o, "num_tokens")) {
+      if (*v != 2048 && *v != 4096) return Fail("gufo.num_tokens", "gufo.num_tokens must be 2048 or 4096", field, error);
+      r.num_tokens = static_cast<int>(*v);
+    }
   }
   r.max_faces = static_cast<int>(model_ == Model::kDirect3dV3 ? kDirect3dDefaultFaces : kDefaultMaxFaces);
   if (const auto* v = Find<std::int64_t>(o, "max_faces")) {
