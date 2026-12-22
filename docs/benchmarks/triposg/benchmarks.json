@@ -1,0 +1,144 @@
+{
+  "schema": "gufo-benchmarks/2",
+  "model": {
+    "id": "triposg",
+    "name": "TripoSG (gufo3d extension)",
+    "short": "TripoSG",
+    "category": "3d",
+    "class": "studio",
+    "summary": "VAST-AI TripoSG image to closed 3D shape through `gufo serve object-generation` and the gufo3d extension on Windows: DINOv2 image encoder, rectified-flow DiT and SDF decoder with blockwise 1024 refinement, converted weights (matrices BF16, the rest FP32).",
+    "format": "BF16 + FP32 safetensors",
+    "variants": {
+      "default": {
+        "label": "TripoSG"
+      }
+    }
+  },
+  "hosts": {
+    "45397dcfd8e52b5ead8db0bd7fc9b032ba8fbd3dbee0052be2eae7a76f50e7b0": {
+      "cpuArchitecture": "x86_64",
+      "cpuLogicalCores": 32,
+      "cpuModel": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+      "cpuPhysicalCores": 16,
+      "gpuArchitecture": "gfx1151",
+      "gpuDriver": "AMD Software 32.0.32031.5009",
+      "gpuName": "AMD Radeon(TM) 8060S Graphics",
+      "gpuPciId": "1002:1586",
+      "memoryTotalBytes": 68719476736,
+      "memoryType": "LPDDR5X (Unified)",
+      "osName": "Windows 11 Pro 10.0.26300",
+      "rocmVersion": "10.0.0",
+      "schemaVersion": "1.0.0",
+      "platform": "Strix Halo"
+    }
+  },
+  "engines": {
+    "gufo": {
+      "name": "Gufo",
+      "role": "subject"
+    }
+  },
+  "runs": {
+    "gufo-2026-12-22-2033813b-single-request": {
+      "engine": "gufo",
+      "version": "2033813bea1aae7341e2d35cfe04887e0b041e3b",
+      "dirty": false,
+      "build": "windows-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "8099",
+        "object-generation",
+        "--model",
+        "triposg.safetensors",
+        "--served-model-name",
+        "bench"
+      ],
+      "notes": [
+        "One 1024x1024 RGBA figure with a transparent background, seed 150000, two timed requests on a warm server, no separate warm-up; total is the client wall time of POST /v1/3d/generations until the GLB is downloaded."
+      ],
+      "date": "2026-12-22",
+      "host": "45397dcfd8e52b5ead8db0bd7fc9b032ba8fbd3dbee0052be2eae7a76f50e7b0",
+      "extension": {
+        "name": "gufo3d",
+        "version": "0.4.0",
+        "revision": "d165da22ce09385167083027d4e6ce75a2083fc5"
+      }
+    }
+  },
+  "suites": [
+    {
+      "id": "single-request",
+      "title": "One asset",
+      "fixed": {
+        "concurrency": 1
+      },
+      "axes": [
+        "preset"
+      ],
+      "metrics": [
+        "wall_s"
+      ],
+      "description": "One image to one GLB with the default request: resolution 1024, 200,000 faces, fixed seed.",
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "preset": "default"
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 293.1,
+              "n": 2,
+              "digits": 1,
+              "sd": 5.798276
+            }
+          },
+          "run": "gufo-2026-12-22-2033813b-single-request"
+        }
+      ]
+    },
+    {
+      "id": "loading",
+      "title": "Loading time",
+      "fixed": {},
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "load_ready_s"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default"
+          },
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "Peak memory",
+      "fixed": {},
+      "axes": [
+        "preset"
+      ],
+      "metrics": [
+        "peak_resident_bytes"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "preset": "default"
+          },
+          "status": "todo"
+        }
+      ]
+    }
+  ]
+}
