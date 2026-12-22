@@ -21,7 +21,8 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
   (humanoid, VRoid bone names; the model may add hand bones).
 - `gufo.rigid_head` (boolean): after the reskin, every vertex of the skull region (above the head joint, or above the
   neck when its strongest bone is the head) gets weight 1 on the head joint, so hair, ears and glasses follow the head
-  rigidly; the job log warns `rigid head: N vertices`. Default **on for `vroid`** (head joint `J_Bip_C_Head`) and
+  rigidly; the worker log prints `unirig: rigid head: N vertices set to the head bone` and the telemetry `rig` has
+  `rigid_head` (the value used) and `warnings`. Default **on for `vroid`** (head joint `J_Bip_C_Head`) and
   **off for `articulationxl`**: there the head is a guess (the highest leaf at depth >= 3 whose parent has one child and
   that lies above every other joint), which on a lamp, tree or crane would stiffen the top. Set it explicitly to override.
   This is an addition to the original (deliberate difference); `false` gives the raw network weights.

@@ -47,6 +47,13 @@ public:
         const bool ok = rig_glb(*skel_, *skin_, r.mesh_glb, o, &g, error);
         hi3d::gpu::trim_cache();
         if (!ok) return false;
+        // Pipeline notes (rigid head, skipped primitives) go to the worker log and the telemetry.
+        std::string warnings;
+        for (const std::string& w : g.warnings) {
+            std::fprintf(stderr, "unirig: %s\n", w.c_str());
+            warnings += (warnings.empty() ? "" : ",") + json_string(w);
+        }
+        std::fflush(stderr);
         out->glb = std::move(g.glb);
         out->vertices = g.vertices;
         out->faces = g.faces;
@@ -64,7 +71,8 @@ public:
                       g.skeleton.joints.size(), json_string(g.skeleton.cls).c_str(), g.welded_vertices, g.voxels,
                       g.seconds_prepare, g.seconds_encode, g.seconds_tokens, g.seconds_voxel, g.seconds_skin,
                       g.seconds_reskin, g.seconds_export);
-        out->extra_json = std::string(buf) + ",\"names\":[" + names + "]}";
+        out->extra_json = std::string(buf) + ",\"rigid_head\":" + (o.rigid_head ? "true" : "false") + ",\"warnings\":[" +
+                          warnings + "],\"names\":[" + names + "]}";
         return true;
     }
     std::size_t weight_bytes() const override { return skel_->device_bytes() + skin_->device_bytes(); }
