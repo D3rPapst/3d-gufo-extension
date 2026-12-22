@@ -66,6 +66,17 @@ struct RefineOptions {
     float local_iso = 0.f;
     float local_grad = 0.3f;
     std::size_t local_max_points = 50000;
+    // Blob guard for the local level: small (<= blob_max_points coarse points), shallow (minimum >=
+    // blob_min_value) and compact (sqrt(smallest / largest principal variance) >= blob_min_ratio)
+    // inside parts are near-zero blobs, not cloth: around each the weights fade out (0 within the
+    // smallest radius, <= blob_max_radius coarse cells plus one, that keeps it separate on the coarse
+    // grid, full again 3 cells further out). Flat fragments (hem or jacket pieces, hair strands) are
+    // not guarded.
+    bool blob_guard = true;
+    std::size_t blob_max_points = 500;
+    float blob_min_value = -1.5f;
+    float blob_min_ratio = 0.3f;
+    int blob_max_radius = 12;
     std::function<void(std::size_t blocks_done, std::size_t blocks_total)> progress;
 };
 
@@ -77,6 +88,7 @@ struct RefineStats {
     std::size_t skipped_quads = 0;     // DMC quads without four valid cells
     std::size_t near_miss_points = 0;  // coarse plateau points that raise the local level
     std::size_t plateau_parts = 0, plateau_parts_skipped = 0;  // plateau parts used / too large
+    std::size_t blobs_guarded = 0;     // blobs kept at the base level (blob guard)
 };
 
 // coarse_half: nc^3 samples (index (x * nc + y) * nc + z) on [-bounds, bounds]; may be null with

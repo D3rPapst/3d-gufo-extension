@@ -37,9 +37,9 @@ public:
         out->seconds_decode = g.seconds_decode;
         out->seconds_mesh = g.seconds_mesh;
         out->print_source = std::move(g.mesh);
-        char extra[160];
-        std::snprintf(extra, sizeof extra, "{\"components\":%zu,\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f}",
-                      g.components, g.inner_parts_removed, g.inner_area_removed);
+        char extra[256];
+        std::snprintf(extra, sizeof extra, "{\"components\":%zu,\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f,\"floaters_removed\":%zu,\"blobs_guarded\":%zu}",
+                      g.components, g.inner_parts_removed, g.inner_area_removed, g.floaters_removed, g.blobs_guarded);
         out->extra_json = extra;
         return true;
     }

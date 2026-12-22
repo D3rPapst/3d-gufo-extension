@@ -336,6 +336,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         ro.local_iso = gc.iso_local;
         if (const char* e = std::getenv("GUFO_TRIPOSG_ISO_LOCAL_GRAD"); e && *e) ro.local_grad = static_cast<float>(std::atof(e));
         if (const char* e = std::getenv("GUFO_TRIPOSG_ISO_LOCAL_MAX"); e && *e) ro.local_max_points = static_cast<std::size_t>(std::atoll(e));
+        if (const char* e = std::getenv("GUFO_TRIPOSG_ISO_LOCAL_GUARD"); e && std::string(e) == "0") ro.blob_guard = false;
         ro.inside_positive = false;
         const double base = gc.dense ? 0.0 : 0.3;
         ro.progress = [&](std::size_t done, std::size_t total) {
@@ -353,6 +354,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         near_miss = rs.near_miss_points;
         plateau_parts = rs.plateau_parts;
         plateau_skipped = rs.plateau_parts_skipped;
+        result->blobs_guarded = rs.blobs_guarded;
         result->seconds_decode = seconds_since(t0);
         t0 = Clock::now();
         report("mesh", 0, 3);
@@ -412,6 +414,11 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         result->inner_parts_removed = is.removed_parts;
         result->inner_area_removed = is.removed_area_share;
     }
+    // Loose small parts (floaters: near-zero blobs, broken-off hair bits), as Hunyuan3D-2's
+    // FloaterRemover: parts below 0.5 % of the largest part's faces; GUFO_TRIPOSG_FLOATERS=0 keeps them.
+    bool floaters = true;
+    if (const char* e = std::getenv("GUFO_TRIPOSG_FLOATERS"); e && std::string(e) == "0") floaters = false;
+    if (floaters) result->floaters_removed = remove_small_parts(&mesh, 0.005).removed_parts;
     result->faces_before_decimation = mesh.faces.size();
     const std::vector<std::size_t> parts = component_sizes(mesh);
     result->components = parts.size();
@@ -432,11 +439,11 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         std::string q;
         for (std::size_t k : result->grid_points_per_level) q += (q.empty() ? "" : "+") + std::to_string(k);
         std::fprintf(stderr,
-                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g iso_local=%g plateau_points=%zu plateau_parts=%zu plateau_too_large=%zu queries=%s faces=%zu components=%zu "
+                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g iso_local=%g plateau_points=%zu plateau_parts=%zu plateau_too_large=%zu blobs_guarded=%zu floaters_removed=%zu queries=%s faces=%zu components=%zu "
                      "largest=%.4f inner=%d parts_before_inner=%zu inner_parts_removed=%zu inner_area_removed=%.4f open_edges=%lld skipped_quads=%zu decimated_faces=%zu decimated_components=%zu decode_s=%.1f "
                      "blockmesh_s=%.1f mesh_s=%.1f\n",
                      path_name.c_str(), resolution, gc.band_test == SdfBandTest::sigmoid_fp16 ? "sigmoid" : "logit1", gc.dilate, mc_name(gc),
-                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), static_cast<double>(gc.iso_local), near_miss, plateau_parts, plateau_skipped, q.c_str(), result->faces_before_decimation, result->components,
+                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), static_cast<double>(gc.iso_local), near_miss, plateau_parts, plateau_skipped, result->blobs_guarded, result->floaters_removed, q.c_str(), result->faces_before_decimation, result->components,
                      result->largest_component_share, inner ? 1 : 0, parts_before_inner, result->inner_parts_removed, result->inner_area_removed, open_before, skipped_quads, mesh.faces.size(), component_sizes(mesh).size(),
                      result->seconds_decode, mesh_seconds, seconds_since(t0));
         std::fflush(stderr);
