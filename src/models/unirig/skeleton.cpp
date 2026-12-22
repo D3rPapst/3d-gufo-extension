@@ -61,7 +61,124 @@ int class_token(const std::string& cls) {
     return kTokClsNone;
 }
 
+int template_parent(int i) {
+    // body: hips, spine, chest, upper chest, neck, head, L shoulder .. hand, R shoulder .. hand, L leg, R leg
+    static constexpr int kBody[kBodyJoints] = {-1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20};
+    if (i < 0 || i >= kBodyJoints + kHandJoints) return -1;
+    if (i < kBodyJoints) return kBody[i];
+    const int k = i - kBodyJoints;
+    if (k % 3 != 0) return i - 1;
+    return k < kHandJoints / 2 ? 9 : 13;   // left hand: the first five chains, right hand: the last five
+}
+
+bool full_hands_supported(const std::string& cls, std::string* message) {
+    if (has_parts_table(cls)) return true;
+    if (message)
+        *message = "gufo.full_hands needs gufo.skeleton_class \"vroid\": the class \"" + cls +
+                   "\" has no fixed joint list, so a complete hand cannot be enforced";
+    return false;
+}
+
 void Grammar::push(int id) {
+    if (!strict_) {
+        push_base(id);
+        return;
+    }
+    if (id < 0 || id >= kVocab) {
+        strict_state_ = kSBroken;
+        return;
+    }
+    bool ok[kVocab];
+    allowed(ok);
+    if (!ok[id]) strict_state_ = kSBroken;
+    switch (strict_state_) {
+        case kSPrefix:
+            push_base(id);
+            if (is_cls(id)) strict_state_ = kSBody;
+            break;
+        case kSBody:
+            strict_state_ = kSJoint;
+            break;
+        case kSJoint:
+            coord_ = 0;
+            if (id == kTokBranch) {
+                strict_state_ = kSParent;
+                break;
+            }
+            strict_state_ = kSCoord;
+            [[fallthrough]];
+        case kSCoord:
+            if (joint_ < kBodyJoints) body_[joint_][coord_] = static_cast<std::uint8_t>(id);
+            if (++coord_ < 3) break;
+            ++joint_;
+            strict_state_ = joint_ == kBodyJoints ? kSHand : joint_ == kBodyJoints + kHandJoints ? kSAfterHand : kSJoint;
+            break;
+        case kSParent:
+            if (++coord_ == 3) {
+                coord_ = 0;
+                strict_state_ = kSCoord;
+            }
+            break;
+        case kSHand:
+            strict_state_ = kSJoint;
+            break;
+        case kSAfterHand:
+            strict_state_ = kSSpringFirst;   // eos ends the sequence
+            break;
+        case kSSpringFirst:
+            state_ = id == kTokBranch ? kJoint : kJoint2;
+            strict_state_ = kSSpring;
+            break;
+        case kSSpring:
+        case kSBroken:
+            push_base(id);
+            break;
+    }
+}
+
+void Grammar::allowed(bool* m) const {
+    if (strict_) allowed_strict(m);
+    else allowed_base(m);
+}
+
+void Grammar::allowed_strict(bool* m) const {
+    std::fill(m, m + kVocab, false);
+    switch (strict_state_) {
+        case kSPrefix:
+        case kSBroken:
+            allowed_base(m);
+            break;
+        case kSBody:
+            m[kTokPartBody] = true;
+            break;
+        case kSJoint:
+            if (template_parent(joint_) != joint_ - 1) m[kTokBranch] = true;
+            else std::fill(m, m + kNumDiscrete, true);
+            break;
+        case kSParent:
+            m[body_[template_parent(joint_)][coord_]] = true;
+            break;
+        case kSCoord:
+            std::fill(m, m + kNumDiscrete, true);
+            break;
+        case kSHand:
+            m[kTokPartHand] = true;
+            break;
+        case kSAfterHand:
+            m[kTokSpring] = m[kTokEos] = true;
+            break;
+        case kSSpringFirst:
+            std::fill(m, m + kNumDiscrete, true);
+            m[kTokBranch] = true;
+            break;
+        case kSSpring:
+            allowed_base(m);
+            m[kTokSpring] = m[kTokPartBody] = m[kTokPartHand] = false;
+            break;
+    }
+}
+
+void Grammar::push_base(int id) {
     switch (state_) {
         case kBos: state_ = kClsPartJoint; break;
         case kClsPartJoint:
@@ -81,7 +198,7 @@ void Grammar::push(int id) {
     }
 }
 
-void Grammar::allowed(bool* m) const {
+void Grammar::allowed_base(bool* m) const {
     std::fill(m, m + kVocab, false);
     auto joints = [&] { std::fill(m, m + kNumDiscrete, true); };
     auto parts = [&] { m[kTokSpring] = m[kTokPartBody] = m[kTokPartHand] = true; };
@@ -122,6 +239,7 @@ bool detokenize(const std::vector<int>& in, Skeleton* out, std::string* error) {
     std::vector<V3> joints, pj;
     std::map<int, V3> tails;
     std::vector<int> parts;   // part tokens in order (spring included)
+    std::vector<Skeleton::Part> counts;
     bool branch = false, have_last = false;
     V3 last{};
     int num = 0, cls = -1;
@@ -152,6 +270,8 @@ bool detokenize(const std::vector<int>& in, Skeleton* out, std::string* error) {
             last = cur;
             have_last = true;
             ++num;
+            if (counts.empty()) counts.push_back({"none", 0});
+            ++counts.back().joints;
             branch = false;
         } else if (t == kTokBranch) {
             branch = true;
@@ -159,6 +279,7 @@ bool detokenize(const std::vector<int>& in, Skeleton* out, std::string* error) {
             ++i;
         } else if (is_part(t)) {
             parts.push_back(t);
+            counts.push_back({t == kTokSpring ? "spring" : t == kTokPartBody ? "body" : "hand", 0});
             ++i;
         } else if (t == kTokClsVroid || t == kTokClsMixamo || t == kTokClsArticulationXl) {
             cls = t;
@@ -243,7 +364,50 @@ bool detokenize(const std::vector<int>& in, Skeleton* out, std::string* error) {
     }
     if (static_cast<int>(out->names.size()) > J) out->names.resize(J);   // original asserts here
     for (int i = static_cast<int>(out->names.size()); i < J; ++i) out->names.push_back("bone_" + std::to_string(i));
+    // The names above are handed out in sequence order whatever the parts hold: a part that is short or long, missing
+    // or repeated shifts every name after it.
+    out->parts = counts;
+    out->warnings.clear();
+    if (has_parts_table(out->cls)) {
+        int body = 0, hand = 0;
+        for (const auto& c : counts) {
+            if (c.part == "spring") continue;
+            if (c.part == "none") {
+                if (c.joints) out->warnings.push_back(std::to_string(c.joints) + " joints before the first part token; bone names are shifted");
+                continue;
+            }
+            const int want = c.part == "body" ? kBodyJoints : kHandJoints;
+            int& seen = c.part == "body" ? body : hand;
+            if (++seen > 1) out->warnings.push_back(c.part + " part appears more than once; bone names are shifted");
+            if (c.joints != want)
+                out->warnings.push_back(c.part + " part has " + std::to_string(c.joints) + " of " + std::to_string(want) +
+                                        " joints; bone names after the gap are shifted");
+        }
+        if (body == 0) out->warnings.push_back("no body part in the sequence; no " + out->cls + " body names");
+        if (hand == 0) out->warnings.push_back("no hand part in the sequence; no finger bones with " + out->cls + " names");
+    }
     return true;
+}
+
+std::string telemetry_json(const Skeleton& sk) {
+    const int J = static_cast<int>(sk.joints.size());
+    std::vector<int> nchild(J, 0);
+    for (int j = 0; j < J; ++j)
+        if (sk.parents[j] >= 0) ++nchild[sk.parents[j]];
+    int leaves = 0, most = 0;
+    std::string fans;
+    for (int j = 0; j < J; ++j) {
+        leaves += nchild[j] == 0;
+        most = std::max(most, nchild[j]);
+        if (nchild[j] >= 3)
+            fans += std::string(fans.empty() ? "" : ",") + "{\"joint\":" + std::to_string(j) + ",\"children\":" +
+                    std::to_string(nchild[j]) + "}";
+    }
+    std::string parts;
+    for (const auto& p : sk.parts)
+        parts += std::string(parts.empty() ? "" : ",") + "{\"part\":\"" + p.part + "\",\"joints\":" + std::to_string(p.joints) + "}";
+    return "\"joints\":" + std::to_string(J) + ",\"parts\":[" + parts + "],\"tree\":{\"leaves\":" + std::to_string(leaves) +
+           ",\"max_children\":" + std::to_string(most) + ",\"fans\":[" + fans + "]}";
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -309,6 +473,7 @@ void log_softmax(float* s, int n) {
 
 bool decode_greedy(TokenDecoder& net, const DecodeOptions& o, std::vector<int>* ids, std::string* error) {
     Beam b;
+    if (o.full_hands) b.grammar.enable_full_hands();
     b.grammar.push(kTokBos);
     b.grammar.push(class_token(o.cls));
     std::vector<float> logits;
@@ -337,11 +502,13 @@ bool decode_greedy(TokenDecoder& net, const DecodeOptions& o, std::vector<int>* 
 }  // namespace
 
 bool decode_tokens(TokenDecoder& net, const DecodeOptions& o, std::vector<int>* ids, std::string* error) {
+    if (o.full_hands && !full_hands_supported(o.cls, error)) return false;
     if (o.greedy) return decode_greedy(net, o, ids, error);
     const int B = std::max(1, o.beams), K = 2 * B;   // beams_to_keep = max(2, 1 + #eos) * beams
     Random rng(o.seed);
     std::vector<Beam> run(B);
     for (int b = 0; b < B; ++b) {
+        if (o.full_hands) run[b].grammar.enable_full_hands();
         run[b].grammar.push(kTokBos);
         run[b].grammar.push(class_token(o.cls));
         run[b].score = b == 0 ? 0.0 : -1e9;

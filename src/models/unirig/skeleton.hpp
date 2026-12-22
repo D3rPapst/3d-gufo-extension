@@ -23,15 +23,54 @@ inline constexpr int kVocab = 267;
 
 int class_token(const std::string& cls);   // unknown -> kTokClsNone
 
+// Classes with a parts table (configs/skeleton/<class>.yaml): body 22 joints, hand 30 joints.
+inline constexpr int kBodyJoints = 22, kHandJoints = 30;
+inline bool has_parts_table(const std::string& cls) { return cls == "vroid" || cls == "mixamo"; }
+// Parent of joint i (0 .. 51, body then hand) in the order of the parts table; -1 for the root. The tree is the same
+// for vroid and mixamo: spine chain, shoulders on the upper chest, legs on the hips, five chains of three per hand.
+int template_parent(int i);
+// Request check of the full_hands option: false + the message for the client when the class has no parts table.
+bool full_hands_supported(const std::string& cls, std::string* message);
+
 // Incremental grammar state of tokenizer_part.next_posible_token, fed with bos, class token, ...
+//
+// full_hands (an addition, see docs/models/unirig.md): for a class with a parts table the grammar follows the
+// sequence the tokenizer writes for a complete humanoid (Order.arrange_names + Asset.get_tokenize_input):
+// class, body part, 22 joints, hand part, 30 joints, then eos or the spring part with free bones. Inside the two
+// parts the tree is fixed (template_parent): a branch token exactly where the parent is not the previous joint, and
+// its three parent coordinates are the tokens of that parent joint. Enable it before the first push. The state is
+// plain data, so a copy (one grammar per beam) carries its counters.
 class Grammar {
 public:
+    void enable_full_hands() { strict_ = true; }
     void push(int token);
     // mask[v] = true when token v may come next
     void allowed(bool* mask) const;
 
 private:
+    void allowed_base(bool* mask) const;
+    void allowed_strict(bool* mask) const;
+    void push_base(int token);
+
     enum State { kBos, kClsPartJoint, kPartJoint, kJoint2, kJoint3, kBranchPartJoint, kJoint } state_ = kBos;
+    // full_hands
+    enum Strict : std::uint8_t {
+        kSPrefix,       // bos and class token: base grammar
+        kSBody,         // expect the body part token
+        kSJoint,        // expect the next joint of the part: a branch token or the first coordinate
+        kSParent,       // inside a branch: parent coordinate coord_ (forced)
+        kSCoord,        // joint coordinate coord_
+        kSHand,         // expect the hand part token
+        kSAfterHand,    // expect spring or eos
+        kSSpringFirst,  // after the spring token: a joint or a branch
+        kSSpring,       // spring part: base grammar without part tokens
+        kSBroken        // a token outside the mask was pushed (dead beam): base grammar
+    };
+    bool strict_ = false;
+    Strict strict_state_ = kSPrefix;
+    std::uint8_t coord_ = 0;
+    std::uint8_t joint_ = 0;                               // joints finished in body + hand
+    std::array<std::array<std::uint8_t, 3>, kBodyJoints> body_{};   // tokens of the body joints (branch parents)
 };
 
 struct Skeleton {
@@ -40,7 +79,19 @@ struct Skeleton {
     std::vector<int> parents;                    // -1 = root
     std::vector<std::string> names;
     std::string cls;                             // "" = none
+    // Joints per part token in sequence order ("body", "hand", "spring"; "none" for joints before any part token).
+    struct Part {
+        std::string part;
+        int joints = 0;
+    };
+    std::vector<Part> parts;
+    // e.g. "hand part has 24 of 30 joints; bone names after the gap are shifted" (classes with a parts table)
+    std::vector<std::string> warnings;
 };
+
+// Telemetry members of a skeleton without the surrounding braces: "joints":n,"parts":[{"part":"body","joints":22},
+// ...],"tree":{"leaves":n,"max_children":n,"fans":[{"joint":i,"children":n},...]} (fans: joints with 3 or more children).
+std::string telemetry_json(const Skeleton& sk);
 
 // ids: bos, class, ..., eos (trailing pads allowed). false + error for malformed sequences.
 bool detokenize(const std::vector<int>& ids, Skeleton* out, std::string* error);
@@ -66,6 +117,8 @@ struct DecodeOptions {
     float temperature = 1.5f;
     float repetition_penalty = 3.0f;
     std::uint64_t seed = 42;
+    // Grammar::enable_full_hands(); only for classes with a parts table (decode_tokens fails otherwise).
+    bool full_hands = false;
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(int step, int max_steps)> progress;
 };
