@@ -10,7 +10,7 @@ background remover (RMBG, non-commercial) is not needed and not included.
 wraps a `gufo serve objekt` worker as a job (see [server.md](../internal/server.md)).
 
 `POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512|1024 (default since 2.2.32)|1536|2048,
-max_faces}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
+max_faces, gufo: {image_size 224|448|518, num_tokens 2048|4096} (experimental, see [Input size](#input-size-experimental))}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
 `.../content` the GLB, `.../preview` a three-view PNG. The router stores `model.glb`,
 `preview.png` and `response.json` in the job and reports the capability `image_to_3d`.
 `print_ready: true` (with `print_height_mm` for objects, or `print_eye_height_mm`) adds a
@@ -62,6 +62,40 @@ router-idle-seconds = 900
 
 Strix Halo, 64 GB: GPU 1.6 GB after loading, 6.7 GB peak; host RAM 3.9 GB; about 116 s per
 object at resolution 512 (12 Nov 2026).
+
+## Input size (experimental)
+
+The original gives DINOv2 a 224 x 224 image (shortest edge 256, centre crop 224): 16 x 16 patches,
+257 image tokens. A whole figure then has hands about 25 pixels wide and fingers about 2 pixels
+thick; the model cannot see them and guesses. `gufo.image_size` (224 default, `448` or `518`) gives
+the same crop at a finer scale (resize 512 / 592, crop 448 / 518: 1025 / 1370 image tokens). The
+position table for 518 is the trained 37 x 37 table of DINOv2 (`dino.embeddings.position_embeddings`
+in the weights file), for 448 it is resampled from it exactly as transformers'
+`interpolate_pos_encoding` does (bicubic, A = -0.75, `scale_factor = 32.1 / 37`), the way the
+converter baked the 224 table. `gufo.num_tokens` (2048 default, `4096`) sets the number of latent
+tokens.
+
+**Deliberate difference, untrained input size.** DINOv2 itself was trained at 518, but the
+TripoSG DiT has most likely only seen 257 image tokens in its cross attention, and the published
+model was trained with 2048 latent tokens. More image tokens may give better hands or a worse
+shape overall; this has to be measured per figure, nothing here is a quality claim. With the
+default 224 / 2048 nothing changes (same preprocessing, same position table, same result).
+
+Cost, estimated from the token counts (not measured): the DINOv2 pass goes from 0.6 s to a few
+seconds (attention 16 x 1370² scores = 120 MB instead of 4 MB, about 0.2 GB of work buffers on the
+GPU). In the DiT only the cross attention grows: 2049 x 1370 scores per head instead of 2049 x 257,
+about two thirds of the self attention's size, and the key / value projections of the image
+tokens, 2 x 50 forwards: expect the sampling to take 15-35 % longer (40 s at 224 on the 64 GB
+machine) and a few hundred MB more GPU memory. Decoding and meshing, most of the time at 1024,
+are unchanged. `num_tokens: 4096` quadruples the self attention and doubles everything else in
+the DiT (about 2.5-3 times the sampling time) and doubles the decoder's cross attention (the
+decoder queries half as many points per launch to keep its memory; about twice the decoding
+time).
+
+`GUFO_TRIPOSG_IMAGE_SIZE` and `GUFO_TRIPOSG_TOKENS` in the worker environment override the request
+(for measurements). The worker log shows `triposg: conditioning image_size=… image_tokens=…
+latent_tokens=…`, the result's extra JSON carries the same three values. Files without the trained
+table (`dino.embeddings.position_embeddings`) only accept 224.
 
 ## Geometry extraction
 
