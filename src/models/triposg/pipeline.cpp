@@ -12,6 +12,7 @@
 #include <string>
 
 #include "src/models/triposg/dinov2.hpp"
+#include "src/models/triposg/dinov2_positions.hpp"
 #include "src/models/triposg/dit.hpp"
 #include "src/models/triposg/dual_marching_cubes.hpp"
 #include "src/models/triposg/glb_writer.hpp"
@@ -185,7 +186,26 @@ bool dump_field(const SdfQuery& query, std::string* error) {
 
 }  // namespace
 
+// Conditioning size for measurements: GUFO_TRIPOSG_IMAGE_SIZE=224|448|518 and GUFO_TRIPOSG_TOKENS=2048|4096
+// override the request (read on every request). Other values are an error, not a silent default.
+static bool conditioning_choice(const GenerateOptions& o, int* image_size, int* num_tokens, std::string* error) {
+    *image_size = o.image_size;
+    *num_tokens = o.num_tokens;
+    if (const char* e = std::getenv("GUFO_TRIPOSG_IMAGE_SIZE"); e && *e) *image_size = std::atoi(e);
+    if (const char* e = std::getenv("GUFO_TRIPOSG_TOKENS"); e && *e) *num_tokens = std::atoi(e);
+    if (!valid_image_size(*image_size)) {
+        if (error) *error = "triposg: image_size must be 224, 448 or 518 (got " + std::to_string(*image_size) + ")";
+        return false;
+    }
+    if (*num_tokens != 2048 && *num_tokens != 4096) {
+        if (error) *error = "triposg: num_tokens must be 2048 or 4096 (got " + std::to_string(*num_tokens) + ")";
+        return false;
+    }
+    return true;
+}
+
 struct Pipeline::Impl {
+    Dinov2Weights dino_tables;  // position tables only (baked 224 px and trained 518 px), for other input sizes
     std::unique_ptr<Dinov2Hip> dino;
     std::unique_ptr<DitHip> dit;
     std::unique_ptr<VaeHip> vae;
@@ -203,6 +223,10 @@ std::unique_ptr<Pipeline> Pipeline::Load(const std::filesystem::path& weights, s
     impl->dino = Dinov2Hip::Create(dw, error);
     if (!impl->dino) return nullptr;
     impl->weight_bytes += impl->dino->device_bytes();
+    impl->dino_tables.grid = dw.grid;
+    impl->dino_tables.positions = std::move(dw.positions);
+    impl->dino_tables.trained_positions = std::move(dw.trained_positions);
+    dw = Dinov2Weights();
     impl->dit = DitHip::Create(weights, error);
     if (!impl->dit) return nullptr;
     impl->vae = VaeHip::Create(weights, error);
@@ -224,29 +248,45 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     // 1. Preprocess + DINOv2.
     auto t0 = Clock::now();
     report("encode", 0, 2);
+    int image_size = 0, latent_tokens = 0;
+    if (!conditioning_choice(o, &image_size, &latent_tokens, error)) return false;
+    // Another input size: the same crop at a finer scale and the matching position table. At 224
+    // nothing changes (default options, the baked table stays on the device).
+    if (image_size / DinoConfig::patch != m.dino->grid()) {
+        if (!m.dino_tables.SetGrid(image_size / DinoConfig::patch, error) ||
+            !m.dino->SetGrid(m.dino_tables.grid, m.dino_tables.positions, error))
+            return false;
+    }
     Preprocessed pre;
-    if (!preprocess_rgba(rgba, width, height, &pre, error)) return false;
+    if (!preprocess_rgba(rgba, width, height, &pre, error, preprocess_options_for(image_size))) return false;
     report("encode", 1, 2);
     std::vector<float> tokens;
     if (!m.dino->Encode(pre.pixels.data(), &tokens, error)) return false;
     report("encode", 2, 2);
     result->seconds_encode = seconds_since(t0);
+    const int image_tokens = static_cast<int>(tokens.size() / DinoConfig::width);
+    result->image_size = image_size;
+    result->image_tokens = image_tokens;
+    result->latent_tokens = latent_tokens;
+    std::fprintf(stderr, "triposg: conditioning image_size=%d image_tokens=%d latent_tokens=%d encode_s=%.1f\n", image_size, image_tokens,
+                 latent_tokens, result->seconds_encode);
+    std::fflush(stderr);
     if (cancelled(cancel)) return fail_cancel();
 
     // 2. Denoising with CFG (Euler on the host in FP32).
     t0 = Clock::now();
     const int steps = std::max(1, o.steps);
     const std::vector<float> sigmas = flow_sigmas(steps);
-    std::vector<float> x = gaussian_noise(static_cast<std::size_t>(DitConfig::latent_tokens) * DitConfig::in_channels, o.seed);
+    std::vector<float> x = gaussian_noise(static_cast<std::size_t>(latent_tokens) * DitConfig::in_channels, o.seed);
     const std::vector<float> zeros(tokens.size(), 0.f);
     std::vector<float> v_cond, v_uncond;
     const bool cfg = o.guidance > 1.f;
     for (int i = 0; i < steps; ++i) {
         if (cancelled(cancel)) return fail_cancel();
         const float t = flow_timestep(sigmas, i);
-        if (!m.dit->Forward(x.data(), DitConfig::latent_tokens, tokens.data(), DinoConfig::tokens, t, &v_cond, nullptr, error)) return false;
+        if (!m.dit->Forward(x.data(), latent_tokens, tokens.data(), image_tokens, t, &v_cond, nullptr, error)) return false;
         if (cfg) {
-            if (!m.dit->Forward(x.data(), DitConfig::latent_tokens, zeros.data(), DinoConfig::tokens, t, &v_uncond, nullptr, error)) return false;
+            if (!m.dit->Forward(x.data(), latent_tokens, zeros.data(), image_tokens, t, &v_uncond, nullptr, error)) return false;
             apply_guidance(&v_cond, v_uncond, o.guidance);
         }
         euler_step(x, v_cond, sigmas, i);
@@ -256,15 +296,17 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
 
     // 3. VAE decode on the hierarchical grid (or the original's flash grid), 4. surface.
     t0 = Clock::now();
-    if (!m.vae->Prepare(x.data(), DitConfig::latent_tokens, error)) return false;
+    if (!m.vae->Prepare(x.data(), latent_tokens, error)) return false;
     const GeometryChoice gc = geometry_choice();
     const int resolution = gc.resolution > 0 ? gc.resolution : o.resolution;
+    // Points per decoder launch: the cross attention grows with the latent tokens, keep its size.
+    const int query_points = static_cast<int>(32768LL * DitConfig::latent_tokens / latent_tokens);
     const SdfQuery query = [&](const float* p, int n, std::vector<float>* values, std::string* e) {
         if (cancelled(cancel)) {
             if (e) *e = "cancelled";
             return false;
         }
-        return m.vae->Query(p, n, values, e, 32768);
+        return m.vae->Query(p, n, values, e, query_points);
     };
     if (!dump_field(query, error)) return false;
     report("decode", 0, 1000);
