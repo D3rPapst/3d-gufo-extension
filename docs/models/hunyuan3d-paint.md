@@ -1,6 +1,6 @@
-# Hunyuan3D-2.1 Paint (texturing an existing mesh) - internal port
+# Hunyuan3D-2.1 Paint (texturing an existing mesh)
 
-Written with AI assistance (Claude Code), 2026-12-20. Internal use only, not published.
+Written with AI assistance (Claude Code), 2026-12-20.
 
 Native C++/HIP port of the paint half of [Hunyuan3D-2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1)
 (`hy3dpaint`, weights `tencent/Hunyuan3D-2.1` `hunyuan3d-paintpbr-v2-1`, `facebook/dinov2-giant`,
@@ -24,6 +24,10 @@ Provider `hy3dpaint` (object_generation), model directory from `tools/hy3dpaint/
 - defaults follow the original `demo.py` (`max_num_view=6`, `resolution=512`); the original gradio app
   uses 8 views at 768. With 6 views the greedy view selection is skipped (only front, sides, back, top,
   bottom); `gufo.views` 8 adds the +-20 degree views that see armpits and hem undersides.
+- `gufo.views` is an upper limit ("up to"), not a count: beyond the six fixed views the greedy
+  selection of the reference adds a candidate view only while it shows more than 1 % new surface.
+  `paint.view_count` in the telemetry is the number actually rendered; on the test mesh a request
+  with `gufo.views` 8 rendered 6 views (GPU, 2026-12-22).
 - telemetry: the top-level `views` counts the input images; `paint.view_count` / `paint.views` are the
   rendered views of the multiview diffusion, `paint.unseen_texels` the triangle texels no view covered.
 - texels no view covers are filled from the surrounding surface in 3D (`Renderer::inpaint_mesh`): seam-welded

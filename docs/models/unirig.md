@@ -1,6 +1,6 @@
-# UniRig (automatic rigging) - internal port
+# UniRig (automatic rigging)
 
-Written with AI assistance (Claude Code), 2026-12-20. Internal use only, not published.
+Written with AI assistance (Claude Code), 2026-12-20.
 
 Native C++/HIP port of [UniRig](https://github.com/VAST-AI-Research/UniRig) (commit 6793c66,
 weights `VAST-AI/UniRig`: `skeleton/articulation-xl_quantization_256`, `skin/articulation-xl`).

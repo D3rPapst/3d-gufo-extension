@@ -11,7 +11,8 @@ shape model of Tencent Hunyuan3D-2mv (provider `hunyuan3d_mv`):
 
 The variant is stored in the converted file (`gufo.hunyuan3d_mv.variant`); one server runs one file.
 
-**Branch `feat/2232-hy3d-mv`, not released.** CPU checks pass (below); GPU path not run yet.
+Part of gufo3d 0.4.0. gufo-studio-windows 2.2.32 offers the normal variant; the turbo variant has
+only been run in the CPU checks.
 
 ## Request
 
@@ -71,7 +72,11 @@ CPU reference against the official PyTorch modules (tiny random instances, data 
 converter): see `gufo3d.hunyuan3d_mv_cpu` - both schedules bit-exact, DINOv2 SwiGLU + view
 embedding and the DiT (normal and guidance-distilled) at FP32 rounding level.
 
-GPU: not measured yet (`hunyuan3d_mv_gpu_test tiny | real FILE | generate FILE OUT front=... left=...`).
+GPU (gfx1151, Windows, 2026-12-22, `hunyuan3d-2mv`, three views, 512, 50 steps, through the
+provider route): 186 s (encode 2.0 s, denoise 157 s, decode 20.6 s, mesh 4.6 s), 8.3 GB of GPU
+memory, 560,586 faces before and 200,000 after decimation, closed. A request with `view_2` and
+`view_left` together answers 400. `hunyuan3d_mv_gpu_test tiny | real FILE | generate FILE OUT
+front=... left=...` runs the GPU path without the server.
 
 ## Licence
 

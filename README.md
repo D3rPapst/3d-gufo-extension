@@ -1,7 +1,8 @@
 # 3d-gufo-extension
 
 Image to 3D for [Gufo](https://github.com/gufo-org/gufo): native C++/HIP ports of
-TripoSG, TRELLIS.2, Hunyuan3D-2.1 (shape) and the Hi3D and Direct3D-V3 mesh refiners, plus a print step that
+TripoSG, TRELLIS.2, Hunyuan3D-2.1 (shape and paint), Hunyuan3D-2mv, the Hi3D and Direct3D-V3 mesh
+refiners and UniRig rigging, plus a print step that
 turns any result into one watertight body (STL, or GLB with vertex colours) at a chosen
 height in millimetres. No Python and no PyTorch at run time.
 
@@ -9,7 +10,7 @@ height in millimetres. No Python and no PyTorch at run time.
 > [gufo-studio-windows](https://github.com/D3rPapst/gufo-studio-windows) fork, where it runs
 > behind `gufo serve objekt`.
 
-**Status: development, version 0.3.0 (December 2026).** The five models are providers of Gufo's
+**Status: development, version 0.4.0 (December 2026).** The models are providers of Gufo's
 experimental `object_generation` capability (`gufo serve object-generation`,
 `POST /v1/3d/generations`), added upstream in gufo-org/gufo#1832. The CPU part (probes, request
 checks, print step, result encoding) builds and its tests pass against upstream Gufo `main`. GPU
@@ -22,9 +23,36 @@ docs/models/direct3d-v3.md). Through the provider route (2026-12-14): request ch
 missing `gufo.mesh` and an unsupported resolution; a 1024 job took 223 s and gave the same shape as
 the GPU test program (F-score@0.005 1.0, Chamfer 0.11 % of the diagonal, 2 304 518 / 2 300 828 faces).
 
+0.4.0 (2026-12-22, shipped as `gufo-3d.exe` of gufo-studio-windows 2.2.32) repairs the meshes and adds
+three providers. Measured on gfx1151 under Windows:
+
+- **TripoSG:** resolution 1024 is the default (256, 512, 1536 and 2048 on request; blockwise
+  refinement above 512). From 1024 on a local surface level (+0.45 on small flat plateaus) closes
+  thin shells; a guard keeps small compact blobs apart from the body, and loose parts below 0.5 %
+  of the largest part's faces are removed. Test figure at 1024: 1 connected part instead of 31
+  without the removal. 512: 118 s, 1024: 299 to 307 s, 1536: 677 s; 6.8 to 7.8 GB of GPU memory.
+  The band and the marching cubes (Lewiner) follow the original; the local level does not
+  (`GUFO_TRIPOSG_ISO_LOCAL=0` switches it off). See docs/models/triposg.md.
+- **TRELLIS.2:** narrow-band remesh before decimation as in the reference export, texture sampled
+  on the raw decoder surface with the whole atlas filled, normals joined across UV seams,
+  decimation with edge-length and skinny-triangle costs, request option `metallic_scale`. At 1024
+  with texture: 500,000 faces, 0 open and 0 non-manifold edges.
+- **Hunyuan3D-2mv** (provider `hunyuan3d_mv`): one to four named views to a closed mesh; three
+  views at 512 with 50 steps take 186 s and 8.3 GB. The turbo variant has only been run in the
+  CPU checks.
+- **Hunyuan3D-2.1 Paint** (provider `hy3dpaint`): texels no view sees are filled from the
+  neighbouring mesh surface instead of the UV neighbourhood (CPU test: 1,821 of 2,601 unseen
+  texels took their colour from another UV island before, none now). `gufo.views` is an upper
+  limit. 185 to 222 s, 16.6 to 17.2 GB.
+- **UniRig** (provider `unirig`): `rigid_head` is off by default for `articulationxl` and on for
+  `vroid`; the worker log and the job telemetry say what the pipeline did.
+- Hunyuan3D-2.1 and 2mv use Lewiner marching cubes and remove enclosed parts before decimation;
+  the input images of all models lose small detached alpha islands before cropping; geometry
+  log lines for TripoSG and Hunyuan3D.
+
 | Item | Value |
 | --- | --- |
-| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hunyuan3d`, `hunyuan3d_mv`, `hi3d`, `direct3d` (capability `object_generation`, experimental) |
+| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hunyuan3d`, `hunyuan3d_mv`, `hi3d`, `direct3d`, `unirig`, `hy3dpaint` (capability `object_generation`, experimental) |
 | Maintainer | [@D3rPapst](https://github.com/D3rPapst) |
 | Extension API | `>= 0.3.82` (the experimental media capabilities of gufo-org/gufo#1832) |
 | Platforms | windows (AMD Strix Halo, `gfx1151`); Linux untested, not claimed |
@@ -105,6 +133,8 @@ send its GLB as `gufo.mesh` together with the same image to a `hi3d` or `direct3
 | `hunyuan3d-2mv`, `hunyuan3d-2mv-turbo` | 1-4 tagged views (front / left / back / right) → closed shape | [tencent/Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) | Tencent Hunyuan 3D 2.0 Community License (**not valid in the EU, UK and South Korea**) | convert yourself, not published |
 | `hi3d` | coarse mesh + image → fine closed mesh (shape only) | [hi3d-official/Hi3Dv1.0](https://huggingface.co/hi3d-official/Hi3Dv1.0) | Hi3D Open License 1.0 ("Powered by Hi3D 1.0") | official safetensors, no conversion |
 | `direct3d-v3` | aligned coarse mesh + image → fine mesh (shape only), 512 / 1024 / 1536 | [wushuang98/Direct3D-V3-1.1](https://huggingface.co/wushuang98/Direct3D-V3-1.1) | MIT; image encoder DINOv3 License | official safetensors, no conversion, + the gated DINOv3 ViT-H+/16 |
+| `hunyuan3d-2.1-paint` | mesh (GLB) + 1-4 reference images → the same mesh with baseColor and metallicRoughness textures | [tencent/Hunyuan3D-2.1](https://huggingface.co/tencent/Hunyuan3D-2.1) (`hunyuan3d-paintpbr-v2-1`) | Tencent Hunyuan 3D 2.1 Community License (**not valid in the EU, UK and South Korea**) | convert yourself (`tools/hy3dpaint/convert.py`), not published |
+| `unirig` | mesh (GLB) → the same mesh with skeleton and skin weights | [VAST-AI/UniRig](https://huggingface.co/VAST-AI/UniRig) | MIT | convert yourself (`tools/unirig/convert.py`) |
 
 Converters use the Python standard library and numpy; nothing from a model folder is
 executed.
@@ -199,10 +229,13 @@ MIT for the code in this repository (see LICENSE). The ported model code follows
 licences listed in NOTICE, with the full texts in `licenses/`: TripoSG, TRELLIS.2, TRELLIS and Direct3D-V3
 (MIT), DINOv3 (DINOv3 License), DINOv2 (Apache-2.0), CLIP (MIT), Hi3D (Hi3D Open License 1.0,
 with its notice and third-party index), FlexiCubes (Apache-2.0), Hunyuan3D-2.1 (Tencent
-Hunyuan 3D 2.1 Community License and Tencent's notice file) and xatlas (MIT). Model weights
+Hunyuan 3D 2.1 Community License and Tencent's notice file, also for the paint model),
+Hunyuan3D-2mv (Tencent Hunyuan 3D 2.0 Community License and Tencent's notice file), UniRig (MIT),
+the ported OpenCV functions (Apache-2.0), the Lewiner marching cubes of scikit-image
+(BSD-3-Clause) and xatlas (MIT). Model weights
 are not included and keep their own licences.
 
-The Hunyuan3D-2.1 licence does not apply in the European Union, the United Kingdom and South
+The Hunyuan3D-2.1 and Hunyuan 3D 2.0 licences do not apply in the European Union, the United Kingdom and South
 Korea, and its use restrictions (sections 5(a) and 5(b), Acceptable Use Policy) bind
 everyone who uses the converted weights. Hi3D asks for "Powered by Hi3D 1.0" in products and
 TRELLIS.2 for "Built with DINOv3"; the runners return these texts as `attribution()`, and the
