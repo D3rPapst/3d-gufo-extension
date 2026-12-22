@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -181,7 +182,10 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     grid.half.clear();
     grid.half.shrink_to_fit();
     // Enclosed parts first (any size), then small floaters; GUFO_HY3D_INNER=0 switches the first off.
-    if (const char* e = std::getenv("GUFO_HY3D_INNER"); !(e && std::string(e) == "0")) {
+    const std::size_t faces_after_mc = mesh.faces.size();
+    const char* inner_env = std::getenv("GUFO_HY3D_INNER");
+    const bool inner = !(inner_env && std::string(inner_env) == "0");
+    if (inner) {
         const triposg::InnerPartsStats is = triposg::remove_inner_parts(&mesh);
         m.stats.inner_parts_removed = is.removed_parts;
         m.stats.inner_area_removed = is.removed_area_share;
@@ -189,6 +193,12 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     const FloaterStats fs = remove_floaters(&mesh, Config::floater_ratio);
     m.stats.floaters_removed = fs.removed_components;
     m.stats.floater_faces_removed = fs.removed_faces;
+    std::fprintf(stderr,
+                 "hunyuan3d: mesh faces=%zu inner=%d inner_parts_removed=%zu inner_area_removed=%.4f floaters_removed=%zu "
+                 "floater_faces_removed=%zu faces_after_clean=%zu\n",
+                 faces_after_mc, inner ? 1 : 0, m.stats.inner_parts_removed, m.stats.inner_area_removed,
+                 m.stats.floaters_removed, m.stats.floater_faces_removed, mesh.faces.size());
+    std::fflush(stderr);
     result->faces_before_decimation = mesh.faces.size();
     report("mesh", ProgressWeights::kMesh, 1.0 / 3);
     if (cancelled(cancel)) return fail_cancel();
