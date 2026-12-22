@@ -33,6 +33,10 @@ struct ObjektRequest {
     int resolution = 512;
     int max_faces = 200000;
     bool preview = true;
+    // TripoSG, experimental (0 = the model's default): DINOv2 input size 224 / 448 / 518 and latent
+    // tokens 2048 / 4096.
+    int image_size = 0;
+    int num_tokens = 0;
     bool texture = false;   // TRELLIS.2: texture flow + decoder (vertex colours)
     int texture_size = 1024;   // TRELLIS.2 with texture: 0 = vertex colours, else baked PBR textures of this size
     // TRELLIS.2 with texture: factor on the predicted metallic (1 = the model's value as the original;

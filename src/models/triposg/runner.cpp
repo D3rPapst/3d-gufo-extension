@@ -20,6 +20,8 @@ public:
         o.max_faces = r.max_faces;
         o.preview = r.preview;
         o.keep_mesh = r.print_ready;
+        if (r.image_size > 0) o.image_size = r.image_size;
+        if (r.num_tokens > 0) o.num_tokens = r.num_tokens;
         GenerateResult g;
         if (!pipeline_->Generate(r.rgba.data(), r.width, r.height, o, progress, cancel, &g, error)) return false;
         out->glb = std::move(g.glb);
