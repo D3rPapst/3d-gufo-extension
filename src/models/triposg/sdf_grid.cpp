@@ -90,7 +90,7 @@ bool extract_sdf_grid(const SdfQuery& query, const SdfGridOptions& o, SdfGridRes
         // with a near corner covers those points and the sign change catches surfaces between
         // saturated values.
         std::vector<std::uint8_t> near_point(grid.size());
-        for (std::size_t i = 0; i < grid.size(); ++i) near_point[i] = sdf_near_surface(grid[i], o.band_test, o.band) ? 1 : 0;
+        for (std::size_t i = 0; i < grid.size(); ++i) near_point[i] = sdf_near_surface(grid[i] - o.iso, o.band_test, o.band) ? 1 : 0;
         std::vector<std::uint8_t> band((nc - 1) * (nc - 1) * (nc - 1), 0);
         for (std::size_t x = 0; x + 1 < nc; ++x)
             for (std::size_t y = 0; y + 1 < nc; ++y)
@@ -98,7 +98,7 @@ bool extract_sdf_grid(const SdfQuery& query, const SdfGridOptions& o, SdfGridRes
                     bool pos = false, neg = false, near = false;
                     for (int c = 0; c < 8; ++c) {
                         const std::size_t i = idx(nc, x + ((c >> 0) & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1));
-                        const float v = grid[i];
+                        const float v = grid[i] - o.iso;
                         pos |= v > 0.f; neg |= v <= 0.f; near |= near_point[i] != 0;
                     }
                     if ((pos && neg) || near) band[(x * (nc - 1) + y) * (nc - 1) + z] = 1;

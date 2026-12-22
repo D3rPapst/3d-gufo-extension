@@ -83,6 +83,7 @@ gufo_extension_target(
     src/models/triposg/mesh_preview.cpp
     src/models/triposg/sdf_grid.cpp
     src/models/triposg/sdf_refine.cpp
+    src/models/triposg/mesh_inner.cpp
     src/models/triposg/mesh_decimate.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print

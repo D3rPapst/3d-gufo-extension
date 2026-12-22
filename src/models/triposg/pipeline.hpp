@@ -25,6 +25,7 @@ struct GenerateOptions {
     bool preview = true;       // render preview.png (three views)
     int preview_size = 384;
     bool keep_mesh = false;    // hand the exported mesh back in GenerateResult::mesh (print-ready step)
+    bool remove_inner_parts = true;  // drop parts enclosed by the largest part before decimation (mesh_inner.hpp)
 };
 
 struct GenerateResult {
@@ -38,6 +39,8 @@ struct GenerateResult {
     std::vector<std::size_t> grid_points_per_level;   // decoder queries per grid level
     std::size_t components = 0;                       // connected parts before decimation
     double largest_component_share = 0;               // faces of the largest part / all faces
+    std::size_t inner_parts_removed = 0;              // enclosed parts dropped (mesh_inner.hpp)
+    double inner_area_removed = 0;                    // their share of the surface area
     gufo::mesh::PrintMesh mesh;      // with keep_mesh: the exported mesh (glTF frame, no colours)
 };
 
