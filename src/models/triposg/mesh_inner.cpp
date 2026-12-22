@@ -9,6 +9,8 @@
 #include <numeric>
 #include <vector>
 
+#include "src/models/triposg/mesh_decimate.hpp"
+
 namespace gufo::triposg {
 namespace {
 
@@ -183,6 +185,43 @@ InnerPartsStats remove_inner_parts(Mesh* mesh, const InnerPartsOptions& o) {
     for (std::uint8_t r : remove) st.removed_parts += r;
     st.removed_area_share = area > 0 ? removed_area / area : 0.0;
     if (st.removed_parts) m = std::move(out);
+    return st;
+}
+
+SmallPartsStats remove_small_parts(Mesh* mesh, double ratio) {
+    SmallPartsStats st;
+    const std::size_t nv = mesh->vertices.size();
+    if (mesh->faces.empty() || ratio <= 0.0) return st;
+    std::vector<std::uint32_t> parent(nv);
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto find = [&](std::uint32_t a) {
+        while (parent[a] != a) a = parent[a] = parent[parent[a]];
+        return a;
+    };
+    for (const auto& f : mesh->faces)
+        for (int k = 1; k < 3; ++k) {
+            const std::uint32_t a = find(f[0]), b = find(f[static_cast<std::size_t>(k)]);
+            if (a != b) parent[std::max(a, b)] = std::min(a, b);
+        }
+    std::vector<std::size_t> faces_of(nv, 0);
+    for (const auto& f : mesh->faces) ++faces_of[find(f[0])];
+    const std::size_t largest = *std::max_element(faces_of.begin(), faces_of.end());
+    const double limit = ratio * static_cast<double>(largest);
+    std::vector<std::array<std::uint32_t, 3>> kept;
+    kept.reserve(mesh->faces.size());
+    std::vector<char> counted(nv, 0);
+    for (const auto& f : mesh->faces) {
+        const std::uint32_t r = find(f[0]);
+        if (static_cast<double>(faces_of[r]) < limit) {
+            ++st.removed_faces;
+            if (!counted[r]) { counted[r] = 1; ++st.removed_parts; }
+        } else {
+            kept.push_back(f);
+        }
+    }
+    if (st.removed_faces == 0) return st;
+    mesh->faces = std::move(kept);
+    *mesh = compact(*mesh);
     return st;
 }
 

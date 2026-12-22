@@ -5,6 +5,7 @@
 // mode; the flash grid (64 -> 127 -> ... rule) meshes a sphere. Then a thin-sheet study: tilted
 // slabs 0.3-1 voxel thick on the coarse lattice, extracted with classic MC, Lewiner and DMC on
 // the coarse lattice and on the refined (2x) lattice; prints parts and holes (genus) per method.
+// Blob guard of the local level and the floater removal (2026-12-22).
 // AI-assisted (Claude Code), 2026-12-21.
 #include <algorithm>
 #include <cmath>
@@ -435,6 +436,86 @@ void LocalIsoTest() {
     }
 }
 
+// Blob guard (the lump behind the left leg of the chibi, seed 150000): a body, a flat field of 0.3 just
+// above it (a hem plateau) and, inside that field three coarse cells above the body, a small shallow
+// compact blob (minimum -0.3). The local level raises the plateau and without the guard swallows the
+// blob into the body (one part); with the guard the blob stays a separate part at its own size. A flat
+// shallow sheet fragment in the same place is not guarded (it is cloth, it should join). Then the
+// floater removal drops the separate blob.
+void BlobGuardTest() {
+    const int nc = 33;  // coarse cell 1/16
+    const float b = 1.f;
+    auto body = [](float x, float y, float z) { return 10.f * std::max({std::fabs(y + 0.4f) - 0.3f, std::fabs(x) - 0.6f, std::fabs(z) - 0.6f}); };
+    auto plateau = [](float x, float y, float z) {
+        return std::max(0.3f, 10.f * std::max({std::fabs(y - 0.2f) - 0.3f, std::fabs(x) - 0.85f, std::fabs(z) - 0.85f}));
+    };
+    auto blob = [](float x, float y, float z) {  // 3 coarse cells (0.1875) above the body top at y = -0.1
+        const float r = std::sqrt((x / 0.12f) * (x / 0.12f) + ((y - 0.15f) / 0.0625f) * ((y - 0.15f) / 0.0625f) + (z / 0.09f) * (z / 0.09f));
+        return 0.3f * (r - 1.f);
+    };
+    auto sheet = [](float x, float y, float z) {  // same place, flat: 0.5 x 0.03 x 0.5
+        return 0.3f * (std::max({std::fabs(x) - 0.25f, std::fabs(y - 0.15f) - 0.03f, std::fabs(z) - 0.25f}) / 0.03f);
+    };
+    for (int kind = 0; kind < 2; ++kind) {
+        auto field = [&](float x, float y, float z) {
+            return std::min({body(x, y, z), plateau(x, y, z), kind == 0 ? blob(x, y, z) : sheet(x, y, z)});
+        };
+        const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
+        std::vector<std::uint16_t> half(coarse.size());
+        for (std::size_t i = 0; i < coarse.size(); ++i) half[i] = tp::ScalarGrid::float_to_half(coarse[i]);
+        std::size_t parts_by_guard[2] = {0, 0};
+        for (int guard = 0; guard < 2; ++guard) {
+            tp::RefineOptions ro;
+            ro.bounds = b;
+            ro.band_test = tp::SdfBandTest::abs_value;
+            ro.band = 1.5f;
+            ro.block_cells = 4;
+            ro.method = tp::SurfaceMethod::mc_lewiner;
+            ro.local_iso = 0.45f;
+            ro.blob_guard = guard != 0;
+            tp::Mesh m, level0;
+            tp::RefineStats st, st0;
+            std::string error;
+            tp::refine_mesh_blockwise(Analytic(field, nullptr), half.data(), nc, ro, &m, &st, &error);
+            ro.local_iso = 0.f;
+            tp::refine_mesh_blockwise(Analytic(field, nullptr), half.data(), nc, ro, &level0, &st0, &error);
+            const auto parts = tp::component_sizes(m);
+            parts_by_guard[guard] = parts.size();
+            const std::string name = std::string(kind == 0 ? "blob" : "sheet") + (guard ? " guard on" : " guard off");
+            std::string sizes;
+            for (std::size_t f : parts) sizes += " " + std::to_string(f);
+            std::printf("blob guard %s: parts %zu (faces%s; level 0: %zu), guarded %zu, plateau points %zu, open %zu\n", name.c_str(), parts.size(),
+                        sizes.c_str(), tp::component_sizes(level0).size(), st.blobs_guarded, st.near_miss_points, tp::count_open_edges(m));
+            Expect(tp::component_sizes(level0).size() == 2, name + ": separate at level 0");
+            Expect(st.near_miss_points > 0, name + ": plateau raised");
+            Expect(tp::count_open_edges(m) == 0, name + ": closed");
+            if (kind == 0 && guard) {
+                Expect(st.blobs_guarded == 1, name + ": one blob guarded");
+                // The kept blob has its level-0 size. Here the raised block encloses the cleared zone, so a
+                // cavity wall around the blob is a third part; as in the pipeline, the enclosed parts and
+                // then the small parts are removed, leaving the body alone.
+                const auto p0 = tp::component_sizes(level0);
+                Expect(std::find(parts.begin(), parts.end(), p0.back()) != parts.end(), name + ": blob kept separate at its level-0 size (" +
+                                                                                     std::to_string(p0.back()) + " faces)");
+                tp::Mesh cleaned = m;
+                tp::remove_inner_parts(&cleaned);
+                const tp::SmallPartsStats fs = tp::remove_small_parts(&cleaned, 0.005);
+                std::printf("blob guard: after enclosed parts and floaters %zu part(s), floaters removed %zu\n",
+                            tp::component_sizes(cleaned).size(), fs.removed_parts);
+                Expect(tp::component_sizes(cleaned).size() == 1 && tp::count_open_edges(cleaned) == 0, "clean-up leaves the body alone (closed)");
+                tp::Mesh two = level0;
+                const tp::SmallPartsStats f2 = tp::remove_small_parts(&two, 0.05);
+                Expect(f2.removed_parts == 1 && tp::component_sizes(two).size() == 1, "floater removal drops the free blob (level 0)");
+                tp::Mesh none = m;
+                Expect(tp::remove_small_parts(&none, 0.0001).removed_parts == 0, "floater removal keeps parts above the ratio");
+            }
+            if (kind == 1) Expect(st.blobs_guarded == 0, name + ": flat fragment not guarded");
+        }
+        if (kind == 0) Expect(parts_by_guard[0] == 1, "blob guard off: the blob fuses with the body (the lump)");
+        else Expect(parts_by_guard[0] == 1 && parts_by_guard[1] == 1, "sheet fragment joins the body with and without the guard");
+    }
+}
+
 // Enclosed parts: a shell (outer surface r 0.6, cavity r 0.35), a ball inside the cavity, a small void
 // bubble inside the shell material and a ball outside. After remove_inner_parts only the outer
 // surface and the outside ball are left (cavity shell, inner ball and bubble removed).
@@ -715,6 +796,7 @@ int main() {
     BlockSeamConsistencyTest();
     IsoLevelTest();
     LocalIsoTest();
+    BlobGuardTest();
     InnerPartsTest();
     FlashGridTest();
     ThinSheetStudy();

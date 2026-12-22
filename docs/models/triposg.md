@@ -103,6 +103,22 @@ plateau_points=… plateau_parts=… plateau_too_large=…`. Worker environment:
 `GUFO_TRIPOSG_ISO_LOCAL_MAX=<n>` (largest plateau part in coarse points, default 50000). At 256
 and 512 nothing changes.
 
+Blob guard: a small near-zero blob floating a few cells in front of the body (the decoder leaves
+such blobs, minimum around -0.3 to -0.7) often sits in the same flat field; raising the level
+there inflates it and fuses it to the body as a lump. Inside parts of the 512 grid next to raised
+points with at most 500 points, a minimum of at least -1.5 and a compact shape (square root of
+smallest / largest principal variance at least 0.3; flat cloth pieces and hair strands are below)
+keep the base level around them: the weight is 0 up to the smallest radius that keeps the blob
+separate on the coarse grid (plus one cell) and returns to full over three more cells. On the
+chibi dumps this changes nothing but one hair bit. Log `blobs_guarded=…`; off with
+`GUFO_TRIPOSG_ISO_LOCAL_GUARD=0`. Extraction settings do not close the hem: in the dumps the
+field in the gap cells is 0.32-0.44 even at 2048 exact samples, so the level, not the band, matters.
+
+**Floaters.** After the enclosed parts, loose parts with fewer than 0.5 % of the faces of the
+largest part are removed before decimation (as Hunyuan3D-2's `FloaterRemover`, own code): the
+blobs above and broken-off hair bits (about 30 on the chibi, 1.5 % of the faces). Log
+`floaters_removed=…`; `GUFO_TRIPOSG_FLOATERS=0` keeps them.
+
 **Dual marching cubes and the flash path.** The original's default (`use_flash_decoder=True`) is
 `flash_extract_geometry`: 64 -> 127 -> 253 -> 505 points per axis, each level querying only the
 points near the previous surface, the rest left NaN, then dual marching cubes (diso `DiffDMC`).

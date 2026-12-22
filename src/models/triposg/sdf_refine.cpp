@@ -3,8 +3,11 @@
 #include "sdf_refine.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "src/models/triposg/dual_marching_cubes.hpp"
 
@@ -60,6 +63,145 @@ bool query_points(const SdfQuery& query, std::vector<float>& points, std::vector
         values->insert(values->end(), part.begin(), part.end());
     }
     return true;
+}
+
+// Local level, blob guard (see RefineOptions::blob_guard). value(i): coarse value relative to the base
+// level (negative inside); lw: local level weights 0..255 (raised level = local_iso * lw / 255).
+// Finds small, shallow, compact inside parts near raised points and fades the weights out around each
+// (0 within radius R, rising to full over kRamp cells), with the smallest R that keeps the part
+// separate on the coarse grid, plus one cell. Returns the number of guarded parts.
+constexpr float kGuardRamp = 3.f;  // coarse cells over which the weight returns around a guarded blob
+
+template <class Value>
+std::size_t guard_blobs(std::size_t nc, const Value& value, float local_iso, std::size_t max_points, float min_value, float min_ratio,
+                        int max_radius, std::vector<std::uint8_t>* lw_ptr) {
+    std::vector<std::uint8_t>& lw = *lw_ptr;
+    const long n = static_cast<long>(nc);
+    auto id = [&](long x, long y, long z) { return idx3(nc, static_cast<std::size_t>(x), static_cast<std::size_t>(y), static_cast<std::size_t>(z)); };
+    std::unordered_set<std::uint64_t> large;  // inside points of parts above max_points (or already handled)
+    std::size_t guarded = 0;
+    std::vector<std::uint64_t> part, queue;
+    std::unordered_set<std::uint64_t> seen;
+    for (std::size_t i = 0; i < lw.size(); ++i) {
+        if (lw[i] == 0 || !(value(i) < 0.f) || large.count(i)) continue;
+        // Capped flood fill of the inside part through point i (26-neighbourhood).
+        part.clear(); seen.clear(); part.push_back(i); seen.insert(i);
+        bool big = false;
+        for (std::size_t q = 0; q < part.size() && !big; ++q) {
+            const long x = static_cast<long>(part[q] / (nc * nc)), y = static_cast<long>((part[q] / nc) % nc), z = static_cast<long>(part[q] % nc);
+            for (int d = 0; d < 27 && !big; ++d) {
+                const long xx = x + d / 9 - 1, yy = y + (d / 3) % 3 - 1, zz = z + d % 3 - 1;
+                if (xx < 0 || yy < 0 || zz < 0 || xx >= n || yy >= n || zz >= n) continue;
+                const std::uint64_t j = id(xx, yy, zz);
+                if (seen.count(j) || !(value(j) < 0.f)) continue;
+                if (large.count(j) || part.size() >= max_points) { big = true; break; }
+                seen.insert(j); part.push_back(j);
+            }
+        }
+        for (std::uint64_t j : part) large.insert(j);  // handled either way
+        if (big) continue;
+        // Shallow (a blob just below the surface, not solid body) and compact (not a sheet or strand).
+        float vmin = 0.f;
+        double mean[3] = {0, 0, 0}, cov[3][3] = {{0}};
+        long lo[3] = {n, n, n}, hi[3] = {-1, -1, -1};
+        for (std::uint64_t j : part) {
+            vmin = std::min(vmin, value(j));
+            const long c[3] = {static_cast<long>(j / (nc * nc)), static_cast<long>((j / nc) % nc), static_cast<long>(j % nc)};
+            for (int a = 0; a < 3; ++a) { mean[a] += static_cast<double>(c[a]); lo[a] = std::min(lo[a], c[a]); hi[a] = std::max(hi[a], c[a]); }
+        }
+        if (vmin < min_value) continue;
+        const double cnt = static_cast<double>(part.size());
+        for (double& m : mean) m /= cnt;
+        for (std::uint64_t j : part) {
+            const double c[3] = {static_cast<double>(j / (nc * nc)) - mean[0], static_cast<double>((j / nc) % nc) - mean[1], static_cast<double>(j % nc) - mean[2]};
+            for (int a = 0; a < 3; ++a)
+                for (int b2 = 0; b2 < 3; ++b2) cov[a][b2] += c[a] * c[b2] / cnt;
+        }
+        for (int a = 0; a < 3; ++a) cov[a][a] += 1.0 / 12.0;  // a point is a voxel, not a dimensionless sample
+        // Eigenvalues of the symmetric 3x3 covariance (closed form).
+        const double p1 = cov[0][1] * cov[0][1] + cov[0][2] * cov[0][2] + cov[1][2] * cov[1][2];
+        const double qm = (cov[0][0] + cov[1][1] + cov[2][2]) / 3.0;
+        const double p2 = (cov[0][0] - qm) * (cov[0][0] - qm) + (cov[1][1] - qm) * (cov[1][1] - qm) + (cov[2][2] - qm) * (cov[2][2] - qm) + 2 * p1;
+        double emax = qm, emin = qm;
+        if (p2 > 1e-12) {
+            const double pp = std::sqrt(p2 / 6.0);
+            double B[3][3];
+            for (int a = 0; a < 3; ++a)
+                for (int b2 = 0; b2 < 3; ++b2) B[a][b2] = (cov[a][b2] - (a == b2 ? qm : 0.0)) / pp;
+            const double det = B[0][0] * (B[1][1] * B[2][2] - B[1][2] * B[2][1]) - B[0][1] * (B[1][0] * B[2][2] - B[1][2] * B[2][0]) +
+                               B[0][2] * (B[1][0] * B[2][1] - B[1][1] * B[2][0]);
+            const double r = std::clamp(det / 2.0, -1.0, 1.0);
+            const double phi = std::acos(r) / 3.0;
+            emax = qm + 2 * pp * std::cos(phi);
+            emin = qm + 2 * pp * std::cos(phi + 2.0 * 3.14159265358979323846 / 3.0);
+        }
+        if (!(emax > 0) || std::sqrt(std::max(0.0, emin) / emax) < static_cast<double>(min_ratio)) continue;
+        // Local box: the part plus room for max_radius, the weight fade and a margin.
+        const long pad = max_radius + static_cast<long>(kGuardRamp) + 6;
+        long b0[3], b1[3], bn[3];
+        for (int a = 0; a < 3; ++a) { b0[a] = std::max(0L, lo[a] - pad); b1[a] = std::min(n - 1, hi[a] + pad); bn[a] = b1[a] - b0[a] + 1; }
+        const std::size_t bsz = static_cast<std::size_t>(bn[0] * bn[1] * bn[2]);
+        auto bid = [&](long x, long y, long z) { return static_cast<std::size_t>(((x - b0[0]) * bn[1] + (y - b0[1])) * bn[2] + (z - b0[2])); };
+        std::vector<float> dist(bsz, 1e9f);
+        std::vector<std::uint8_t> in_part(bsz, 0);
+        for (std::uint64_t j : part) in_part[bid(static_cast<long>(j / (nc * nc)), static_cast<long>((j / nc) % nc), static_cast<long>(j % nc))] = 1;
+        for (long x = b0[0]; x <= b1[0]; ++x)
+            for (long y = b0[1]; y <= b1[1]; ++y)
+                for (long z = b0[2]; z <= b1[2]; ++z) {
+                    float best = 1e9f;
+                    for (std::uint64_t j : part) {
+                        const float dx = static_cast<float>(x - static_cast<long>(j / (nc * nc))), dy = static_cast<float>(y - static_cast<long>((j / nc) % nc)),
+                                    dz = static_cast<float>(z - static_cast<long>(j % nc));
+                        best = std::min(best, dx * dx + dy * dy + dz * dz);
+                    }
+                    dist[bid(x, y, z)] = std::sqrt(best);
+                }
+        // Smallest radius R that keeps the part separate from every other inside point (and from the
+        // box border) on the coarse grid at the raised level.
+        std::vector<std::uint8_t> vis(bsz);
+        std::vector<long> bq;
+        int radius = max_radius;
+        for (int R = 1; R <= max_radius; ++R) {
+            std::fill(vis.begin(), vis.end(), 0);
+            bq.clear();
+            auto inside_raised = [&](long x, long y, long z) {
+                const std::size_t k = bid(x, y, z);
+                const float fade = std::clamp((dist[k] - static_cast<float>(R)) / kGuardRamp, 0.f, 1.f);
+                const float w = fade * static_cast<float>(lw[id(x, y, z)]) / 255.f;
+                return value(id(x, y, z)) - local_iso * w < 0.f;
+            };
+            bool joined = false;
+            for (std::uint64_t j : part) {
+                const long x = static_cast<long>(j / (nc * nc)), y = static_cast<long>((j / nc) % nc), z = static_cast<long>(j % nc);
+                vis[bid(x, y, z)] = 1; bq.push_back(x); bq.push_back(y); bq.push_back(z);
+            }
+            for (std::size_t q = 0; q < bq.size() && !joined; q += 3) {
+                for (int d = 0; d < 27 && !joined; ++d) {
+                    const long xx = bq[q] + d / 9 - 1, yy = bq[q + 1] + (d / 3) % 3 - 1, zz = bq[q + 2] + d % 3 - 1;
+                    if (xx < b0[0] || yy < b0[1] || zz < b0[2] || xx > b1[0] || yy > b1[1] || zz > b1[2]) continue;
+                    const std::size_t k = bid(xx, yy, zz);
+                    if (vis[k] || !inside_raised(xx, yy, zz)) continue;
+                    vis[k] = 1;
+                    if ((value(id(xx, yy, zz)) < 0.f && !in_part[k]) || xx == b0[0] || yy == b0[1] || zz == b0[2] || xx == b1[0] || yy == b1[1] || zz == b1[2]) {
+                        joined = true;
+                        break;
+                    }
+                    bq.push_back(xx); bq.push_back(yy); bq.push_back(zz);
+                }
+            }
+            if (!joined) { radius = R; break; }
+        }
+        const float clear_r = static_cast<float>(radius + 1);
+        for (long x = b0[0]; x <= b1[0]; ++x)
+            for (long y = b0[1]; y <= b1[1]; ++y)
+                for (long z = b0[2]; z <= b1[2]; ++z) {
+                    const float fade = std::clamp((dist[bid(x, y, z)] - clear_r) / kGuardRamp, 0.f, 1.f);
+                    std::uint8_t& w = lw[id(x, y, z)];
+                    w = static_cast<std::uint8_t>(std::lround(fade * static_cast<float>(w)));
+                }
+        ++guarded;
+    }
+    return guarded;
 }
 
 }  // namespace
@@ -315,6 +457,11 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                         at(i) = static_cast<std::uint8_t>(std::lround((l + line[i] + r) / 3.f));
                     }
                 }
+        // Blob guard: a small near-zero blob floating next to the body sits in the same flat field and
+        // would be inflated and fused to it (a lump); keep the level at the base around such blobs.
+        if (o.blob_guard)
+            st.blobs_guarded = guard_blobs(nc, [&](std::size_t i) { return rel(cval(i / (nc * nc), (i / nc) % nc, i % nc), o.iso_level); },
+                                           o.local_iso, o.blob_max_points, o.blob_min_value, o.blob_min_ratio, o.blob_max_radius, &lw);
     }
     auto clevel = [&](std::size_t i) { return lw.empty() ? o.iso_level : o.iso_level + o.local_iso * static_cast<float>(lw[i]) / 255.f; };
     // Level at a fine point: trilinear from the coarse weights.

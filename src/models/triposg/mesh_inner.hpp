@@ -32,4 +32,13 @@ struct InnerPartsStats {
 // Rewrites *mesh without the enclosed parts (unused vertices dropped).
 InnerPartsStats remove_inner_parts(Mesh* mesh, const InnerPartsOptions& options = {});
 
+struct SmallPartsStats {
+    std::size_t removed_parts = 0;
+    std::size_t removed_faces = 0;
+};
+
+// Loose small parts (Hunyuan3D-2's FloaterRemover, pymeshlab nbfaceratio 0.005): parts with fewer
+// faces than `ratio` times the faces of the largest part are removed (vertex-connected parts).
+SmallPartsStats remove_small_parts(Mesh* mesh, double ratio = 0.005);
+
 }  // namespace gufo::triposg

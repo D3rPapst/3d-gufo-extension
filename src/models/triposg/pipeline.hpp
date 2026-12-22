@@ -41,6 +41,8 @@ struct GenerateResult {
     double largest_component_share = 0;               // faces of the largest part / all faces
     std::size_t inner_parts_removed = 0;              // enclosed parts dropped (mesh_inner.hpp)
     double inner_area_removed = 0;                    // their share of the surface area
+    std::size_t floaters_removed = 0;                 // loose parts < 0.5 % of the largest part's faces
+    std::size_t blobs_guarded = 0;                    // near-zero blobs kept out of the local level
     gufo::mesh::PrintMesh mesh;      // with keep_mesh: the exported mesh (glTF frame, no colours)
 };
 
