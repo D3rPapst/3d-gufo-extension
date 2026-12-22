@@ -365,7 +365,9 @@ bool paint_glb(PaintModels& m, std::span<const std::uint8_t> glb, const std::vec
         render.bake(albedo_views, R, views, &tex, &mask);
         double tb = now();
         report("inpaint", 880);
-        const std::vector<std::uint8_t> a4 = render.inpaint(tex, mask);
+        std::size_t filled = 0;
+        const std::vector<std::uint8_t> a4 = o.mesh_fill ? render.inpaint_mesh(tex, mask, &filled) : render.inpaint(tex, mask);
+        out->unseen_texels = filled;
         double ti = now() - tb;
         out->seconds_bake = tb - t6;
         std::vector<std::uint8_t> mr4;
@@ -376,7 +378,7 @@ bool paint_glb(PaintModels& m, std::span<const std::uint8_t> glb, const std::vec
             render.bake(mr_views, R, views, &tex, &mask);
             const double b1 = now();
             out->seconds_bake += b1 - b0;
-            mr4 = render.inpaint(tex, mask);
+            mr4 = o.mesh_fill ? render.inpaint_mesh(tex, mask) : render.inpaint(tex, mask);
             ti += now() - b1;
         }
         out->seconds_inpaint = ti;

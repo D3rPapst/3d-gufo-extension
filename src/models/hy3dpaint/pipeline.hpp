@@ -46,6 +46,10 @@ struct PaintOptions {
     // all reference images go into the reference attention (the original passes only the first);
     // DINOv2 always sees the first one.
     bool all_references = true;
+    // texels inside triangles no view covered: filled from the surrounding surface in 3D
+    // (Renderer::inpaint_mesh) instead of the original's vertex-texel + UV-space NS inpaint, which
+    // pulls colours of unrelated neighbouring charts into them. false = the original's texture_inpaint.
+    bool mesh_fill = true;
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string& phase, int done, int total)> progress;   // permille of the job
     // parity tests: initial latents [2 * views, h, w, 4] (empty = from seed)
@@ -55,6 +59,7 @@ struct PaintOptions {
 struct PaintResult {
     std::vector<std::uint8_t> glb;
     std::size_t vertices_in = 0, vertices_out = 0, faces = 0, texels = 0;
+    std::size_t unseen_texels = 0;   // triangle texels no view covered (filled by inpaint_mesh)
     std::vector<View> views;
     double seconds_prepare = 0, seconds_render = 0, seconds_condition = 0, seconds_diffusion = 0, seconds_decode = 0,
            seconds_upscale = 0, seconds_bake = 0, seconds_inpaint = 0, seconds_export = 0;

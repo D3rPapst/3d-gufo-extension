@@ -70,6 +70,20 @@ public:
     std::vector<std::uint8_t> inpaint(const std::vector<float>& texture, const std::vector<std::uint8_t>& mask,
                                       std::vector<float>* vertex_inpainted = nullptr,
                                       std::vector<std::uint8_t>* vertex_mask = nullptr) const;
+    // Mesh-aware fill (gufo addition, not in the original): texels inside triangles that no view
+    // covered take their colour from the surface around them in 3D instead of from their UV-layout
+    // neighbours. Vertex colours are welded across UV seams (equal input positions), seeded from the
+    // covered texels of the incident triangles (barycentric weights), propagated ring by ring over the
+    // welded vertex graph (inverse squared distance) and interpolated into every uncovered texel of a
+    // triangle; only the gutter between the charts is left to cv2.inpaint(NS, radius 3). Vertices no
+    // covered texel reaches (separate parts nothing saw) take the mean of all covered texels.
+    // texture [T, T, C] float, mask [T, T] (> 0 = covered) -> RGB8/C-channel u8 [T, T, C].
+    // filled: number of triangle texels coloured by the fill (may be null).
+    std::vector<std::uint8_t> inpaint_mesh(const std::vector<float>& texture, const std::vector<std::uint8_t>& mask,
+                                           std::size_t* filled = nullptr) const;
+    // texel index (row * T + col) and face of every texel inside a triangle of the UV layout
+    const std::vector<std::int32_t>& texel_index() const { return tex_grid_; }
+    const std::vector<std::int32_t>& texel_face() const { return tex_face_; }
     int texture_size() const { return T_; }
     int render_size() const { return R_; }
     std::size_t texels() const { return tex_grid_.size(); }
@@ -91,6 +105,7 @@ private:
     // extract_textiles
     std::vector<std::int32_t> tex_grid_;   // texel index row * T + col
     std::vector<float> tex_pos_;           // [N, 3]
+    std::vector<std::int32_t> tex_face_;   // [N] face of each texel
 };
 
 // Exact ports of the OpenCV calls.

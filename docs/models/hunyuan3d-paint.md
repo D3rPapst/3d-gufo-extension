@@ -21,6 +21,16 @@ Provider `hy3dpaint` (object_generation), model directory from `tools/hy3dpaint/
 - `gufo.views` 6 (default) .. 9, `gufo.resolution` 512 (default) / 768, `steps` (15), `guidance` (3.0),
   `gufo.super_resolution` (true), `gufo.pbr` (true), `gufo.all_references` (true; false = only the first
   image goes into the reference attention, as in the original pipeline).
+- defaults follow the original `demo.py` (`max_num_view=6`, `resolution=512`); the original gradio app
+  uses 8 views at 768. With 6 views the greedy view selection is skipped (only front, sides, back, top,
+  bottom); `gufo.views` 8 adds the +-20 degree views that see armpits and hem undersides.
+- telemetry: the top-level `views` counts the input images; `paint.view_count` / `paint.views` are the
+  rendered views of the multiview diffusion, `paint.unseen_texels` the triangle texels no view covered.
+- texels no view covers are filled from the surrounding surface in 3D (`Renderer::inpaint_mesh`): seam-welded
+  vertex colours from the covered texels, propagated over the mesh and interpolated into the triangles;
+  only the chart gutter goes to cv2.inpaint (NS). The original fills them with cv2.inpaint in UV space,
+  which pulls colours of unrelated neighbouring charts in (grey patches, light specks). `PaintOptions::mesh_fill
+  = false` restores the original.
 
 ## Stages and checks
 

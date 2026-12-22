@@ -75,10 +75,10 @@ public:
         }
         char buf[1024];
         std::snprintf(buf, sizeof buf,
-                      "{\"vertices_in\":%zu,\"vertices_out\":%zu,\"faces\":%zu,\"texels\":%zu,\"texture\":%d,\"references\":%zu,"
+                      "{\"vertices_in\":%zu,\"vertices_out\":%zu,\"faces\":%zu,\"texels\":%zu,\"unseen_texels\":%zu,\"texture\":%d,\"references\":%zu,\"view_count\":%zu,\"view_size\":%d,"
                       "\"gpu_peak_bytes\":%zu,\"seconds\":{\"prepare\":%.2f,\"render\":%.2f,\"condition\":%.2f,\"diffusion\":%.2f,"
                       "\"decode\":%.2f,\"upscale\":%.2f,\"bake\":%.2f,\"inpaint\":%.2f,\"export\":%.2f},\"views\":[",
-                      g.vertices_in, g.vertices_out, g.faces, g.texels, g.texture_out, refs.size(), g.gpu_peak_bytes,
+                      g.vertices_in, g.vertices_out, g.faces, g.texels, g.unseen_texels, g.texture_out, refs.size(), g.views.size(), o.view_size, g.gpu_peak_bytes,
                       g.seconds_prepare, g.seconds_render, g.seconds_condition, g.seconds_diffusion, g.seconds_decode,
                       g.seconds_upscale, g.seconds_bake, g.seconds_inpaint, g.seconds_export);
         out->extra_json = std::string(buf) + views + "]}";

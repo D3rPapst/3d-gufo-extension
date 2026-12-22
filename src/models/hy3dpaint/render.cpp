@@ -284,6 +284,7 @@ Renderer::Renderer(const PaintMesh& mesh, int render_size, int texture_size) : m
         if (fi[p] <= 0) continue;
         tex_grid_.push_back(std::int32_t(p));
         const std::int32_t f = fi[p] - 1;
+        tex_face_.push_back(f);
         float o[3];
         for (int k = 0; k < 3; ++k) {
             const float r0 = b[p * 3] * vtx_[std::size_t(mesh.faces[f * 3]) * 3 + k];
@@ -622,6 +623,185 @@ std::vector<std::uint8_t> Renderer::inpaint(const std::vector<float>& texture, c
     for (std::size_t i = 0; i < tex.size(); ++i) rgb[i] = std::uint8_t(std::min(255.f, std::max(0.f, tex[i] * 255.f)));
     for (std::size_t i = 0; i < mask.size(); ++i) inv[i] = std::uint8_t(255 - mask[i]);
     inpaint_ns(rgb, inv, W, H, 3);
+    return rgb;
+}
+
+
+// Mesh-aware fill of the triangle texels no view covered (see paint_cpu.hpp). The original's
+// meshVerticeInpaint writes one texel per vertex only, so the interior of every unseen triangle is
+// left to cv2.inpaint in UV space, which pulls colours across the gutter from unrelated charts
+// (grey patches under the arms, light specks in small hair charts).
+std::vector<std::uint8_t> Renderer::inpaint_mesh(const std::vector<float>& texture, const std::vector<std::uint8_t>& mask_in,
+                                                 std::size_t* filled) const {
+    const std::size_t T2 = std::size_t(T_) * T_;
+    const int C = int(texture.size() / T2);
+    if (C != 3 || texture.size() != T2 * 3 || mask_in.size() != T2) throw std::runtime_error("inpaint_mesh: [T, T, 3] texture expected");
+    const std::size_t V = m_.pos.size() / 3, nf = m_.faces.size() / 3, N = tex_grid_.size();
+    if (filled) *filled = 0;
+    // welded vertex ids: equal input positions (seam copies share the bits, see unwrap_uv)
+    std::vector<std::int32_t> weld(V);
+    std::size_t W = 0;
+    {
+        std::vector<std::int32_t> order(V);
+        std::iota(order.begin(), order.end(), 0);
+        auto key = [&](std::int32_t i) {
+            std::array<std::uint32_t, 3> k{};
+            std::memcpy(k.data(), &m_.pos[std::size_t(i) * 3], 12);
+            return k;
+        };
+        std::sort(order.begin(), order.end(), [&](std::int32_t a, std::int32_t b) {
+            const auto ka = key(a), kb = key(b);
+            return ka != kb ? ka < kb : a < b;
+        });
+        for (std::size_t j = 0; j < V; ++j) {
+            if (j > 0 && key(order[j]) != key(order[j - 1])) ++W;
+            weld[order[j]] = std::int32_t(W);
+        }
+        if (V > 0) ++W;
+    }
+    // barycentrics of a texel from its 3D position on its face
+    auto texel_bary = [&](std::size_t i, float* b) {
+        const std::int32_t f = tex_face_[i];
+        const float* a = &vtx_[std::size_t(m_.faces[f * 3]) * 3];
+        const float* p1 = &vtx_[std::size_t(m_.faces[f * 3 + 1]) * 3];
+        const float* p2 = &vtx_[std::size_t(m_.faces[f * 3 + 2]) * 3];
+        const float* p = &tex_pos_[i * 3];
+        double v0[3], v1[3], v2[3];
+        for (int k = 0; k < 3; ++k) {
+            v0[k] = double(p1[k]) - a[k];
+            v1[k] = double(p2[k]) - a[k];
+            v2[k] = double(p[k]) - a[k];
+        }
+        const double d00 = v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2], d01 = v0[0] * v1[0] + v0[1] * v1[1] + v0[2] * v1[2];
+        const double d11 = v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2], d20 = v2[0] * v0[0] + v2[1] * v0[1] + v2[2] * v0[2];
+        const double d21 = v2[0] * v1[0] + v2[1] * v1[1] + v2[2] * v1[2], den = d00 * d11 - d01 * d01;
+        if (!(std::fabs(den) > 1e-30)) {
+            b[0] = b[1] = b[2] = 1.f / 3.f;
+            return;
+        }
+        double bb = (d11 * d20 - d01 * d21) / den, bc = (d00 * d21 - d01 * d20) / den;
+        bb = std::clamp(bb, 0.0, 1.0);
+        bc = std::clamp(bc, 0.0, 1.0 - bb);
+        b[0] = float(1.0 - bb - bc);
+        b[1] = float(bb);
+        b[2] = float(bc);
+    };
+    // seed vertex colours from the covered texels
+    std::vector<double> acc(W * C, 0.0), wsum(W, 0.0), mean(C, 0.0);
+    std::size_t covered = 0, uncovered = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+        const std::size_t t = std::size_t(tex_grid_[i]);
+        if (mask_in[t] == 0) {
+            ++uncovered;
+            continue;
+        }
+        ++covered;
+        float b[3];
+        texel_bary(i, b);
+        const std::int32_t f = tex_face_[i];
+        for (int k = 0; k < 3; ++k) {
+            const std::size_t w = std::size_t(weld[m_.faces[f * 3 + k]]);
+            for (int c = 0; c < C; ++c) acc[w * C + c] += double(b[k]) * texture[t * C + c];
+            wsum[w] += b[k];
+        }
+        for (int c = 0; c < C; ++c) mean[c] += texture[t * C + c];
+    }
+    std::vector<float> tex = texture;
+    std::vector<std::uint8_t> mask = mask_in;
+    if (covered > 0 && uncovered > 0) {
+        for (int c = 0; c < C; ++c) mean[c] /= double(covered);
+        std::vector<float> vcol(W * C, 0.f), vpos(W * 3, 0.f);
+        std::vector<char> known(W, 0);
+        for (std::size_t v = 0; v < V; ++v)
+            for (int k = 0; k < 3; ++k) vpos[std::size_t(weld[v]) * 3 + k] = vtx_[v * 3 + k];
+        for (std::size_t w = 0; w < W; ++w)
+            if (wsum[w] > 1e-6) {
+                known[w] = 1;
+                for (int c = 0; c < C; ++c) vcol[w * C + c] = float(acc[w * C + c] / wsum[w]);
+            }
+        // welded edge graph (sorted, unique neighbours)
+        std::vector<std::vector<std::int32_t>> G(W);
+        for (std::size_t f = 0; f < nf; ++f)
+            for (int k = 0; k < 3; ++k) {
+                const std::int32_t a = weld[m_.faces[f * 3 + k]], b = weld[m_.faces[f * 3 + (k + 1) % 3]];
+                if (a == b) continue;
+                G[a].push_back(b);
+                G[b].push_back(a);
+            }
+        for (auto& g : G) {
+            std::sort(g.begin(), g.end());
+            g.erase(std::unique(g.begin(), g.end()), g.end());
+        }
+        // ring by ring: a vertex takes the inverse squared distance mean of its known neighbours
+        // of the previous rings (order independent)
+        std::vector<std::int32_t> front;
+        for (std::size_t w = 0; w < W; ++w)
+            if (!known[w])
+                for (std::int32_t n : G[w])
+                    if (known[n]) {
+                        front.push_back(std::int32_t(w));
+                        break;
+                    }
+        std::vector<char> queued(W, 0);
+        while (!front.empty()) {
+            std::vector<float> nc(front.size() * C, 0.f);
+            for (std::size_t j = 0; j < front.size(); ++j) {
+                const std::int32_t w = front[j];
+                double s[3] = {0, 0, 0}, tw = 0;
+                for (std::int32_t n : G[w]) {
+                    if (!known[n]) continue;
+                    double d2 = 0;
+                    for (int k = 0; k < 3; ++k) {
+                        const double d = double(vpos[std::size_t(w) * 3 + k]) - vpos[std::size_t(n) * 3 + k];
+                        d2 += d * d;
+                    }
+                    const double wt = 1.0 / std::max(d2, 1e-8);
+                    for (int c = 0; c < 3; ++c) s[c] += wt * vcol[std::size_t(n) * C + c];
+                    tw += wt;
+                }
+                for (int c = 0; c < 3; ++c) nc[j * C + c] = float(s[c] / tw);
+            }
+            std::vector<std::int32_t> next;
+            for (std::size_t j = 0; j < front.size(); ++j) {
+                const std::int32_t w = front[j];
+                known[w] = 1;
+                for (int c = 0; c < C; ++c) vcol[std::size_t(w) * C + c] = nc[j * C + c];
+            }
+            for (std::int32_t w : front)
+                for (std::int32_t n : G[w])
+                    if (!known[n] && !queued[n]) {
+                        queued[n] = 1;
+                        next.push_back(n);
+                    }
+            for (std::int32_t n : next) queued[n] = 0;
+            front.swap(next);
+        }
+        for (std::size_t w = 0; w < W; ++w)
+            if (!known[w])
+                for (int c = 0; c < C; ++c) vcol[w * C + c] = float(mean[c]);
+        // interpolate into the uncovered triangle texels
+        std::size_t nfill = 0;
+        for (std::size_t i = 0; i < N; ++i) {
+            const std::size_t t = std::size_t(tex_grid_[i]);
+            if (mask_in[t] != 0) continue;
+            float b[3];
+            texel_bary(i, b);
+            const std::int32_t f = tex_face_[i];
+            for (int c = 0; c < C; ++c) {
+                float v = 0;
+                for (int k = 0; k < 3; ++k) v += b[k] * vcol[std::size_t(weld[m_.faces[f * 3 + k]]) * C + c];
+                tex[t * C + c] = v;
+            }
+            mask[t] = 255;
+            ++nfill;
+        }
+        if (filled) *filled = nfill;
+    }
+    // the gutter between the charts: cv2.inpaint((tex * 255).astype(uint8), 255 - mask, 3, INPAINT_NS)
+    std::vector<std::uint8_t> rgb(tex.size()), inv(mask.size());
+    for (std::size_t i = 0; i < tex.size(); ++i) rgb[i] = std::uint8_t(std::min(255.f, std::max(0.f, tex[i] * 255.f)));
+    for (std::size_t i = 0; i < mask.size(); ++i) inv[i] = std::uint8_t(255 - mask[i]);
+    inpaint_ns(rgb, inv, T_, T_, 3);
     return rgb;
 }
 

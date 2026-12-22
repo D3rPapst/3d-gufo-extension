@@ -459,6 +459,12 @@
     "gufo3d_hy3dpaint_cpu": {
       "requires": []
     },
+    "gufo3d_hy3dpaint_fill_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_hy3dpaint": {
       "requires": [
         "hip"
