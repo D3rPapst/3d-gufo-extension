@@ -22,6 +22,10 @@ struct PreprocessOptions {
     int crop = 224;
 };
 
+// Options for another DINOv2 input size (gufo.image_size): the same resize / crop ratio as the
+// original's 256 -> 224, e.g. 512 -> 448 and 592 -> 518. 224 gives the defaults.
+PreprocessOptions preprocess_options_for(int image_size);
+
 struct Preprocessed {
     std::vector<float> pixels;        // [3, crop, crop], normalised (CHW)
     std::vector<std::uint8_t> square; // composited, cropped, padded RGB8 (before the resize)

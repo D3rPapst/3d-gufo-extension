@@ -194,4 +194,12 @@ bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocess
     return true;
 }
 
+PreprocessOptions preprocess_options_for(int image_size) {
+    PreprocessOptions o;
+    if (image_size <= 0 || image_size == o.crop) return o;
+    o.resize_shortest = static_cast<int>(std::lround(256.0 * image_size / 224.0));
+    o.crop = image_size;
+    return o;
+}
+
 }  // namespace gufo::triposg
