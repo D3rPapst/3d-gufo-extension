@@ -64,7 +64,8 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // (overrides the request; also 1536, 2048), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
 // decoder is negative inside, so a positive level thickens thin parts; band and sign tests follow the
 // level), GUFO_TRIPOSG_ISO_LOCAL=<raise> (resolution >= 1024 only: raise the level by up to <raise>
-// only around near-miss thin shells, see RefineOptions::local_iso), GUFO_TRIPOSG_DUMP (field dump,
+// only on small flat plateaus just above the surface, see RefineOptions::local_iso;
+// GUFO_TRIPOSG_ISO_LOCAL_GRAD / _MAX tune it), GUFO_TRIPOSG_DUMP (field dump,
 // see dump_field).
 struct GeometryChoice {
     SdfBandTest band_test = SdfBandTest::sigmoid_fp16;
@@ -263,7 +264,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     if (!dump_field(query, error)) return false;
     report("decode", 0, 1000);
     Mesh mesh;
-    std::size_t skipped_quads = 0, near_miss = 0;
+    std::size_t skipped_quads = 0, near_miss = 0, plateau_parts = 0, plateau_skipped = 0;
     std::string path_name;
     double mesh_seconds = 0;
     if (gc.flash) {
@@ -329,6 +330,8 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
                   : gc.mc == MarchingCubesMethod::classic_join_inside ? SurfaceMethod::mc_join : SurfaceMethod::mc_lewiner;
         ro.iso_level = gc.iso;
         ro.local_iso = gc.iso_local;
+        if (const char* e = std::getenv("GUFO_TRIPOSG_ISO_LOCAL_GRAD"); e && *e) ro.local_grad = static_cast<float>(std::atof(e));
+        if (const char* e = std::getenv("GUFO_TRIPOSG_ISO_LOCAL_MAX"); e && *e) ro.local_max_points = static_cast<std::size_t>(std::atoll(e));
         ro.inside_positive = false;
         const double base = gc.dense ? 0.0 : 0.3;
         ro.progress = [&](std::size_t done, std::size_t total) {
@@ -344,6 +347,8 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         result->grid_points_per_level.push_back(rs.queried);
         skipped_quads = rs.skipped_quads;
         near_miss = rs.near_miss_points;
+        plateau_parts = rs.plateau_parts;
+        plateau_skipped = rs.plateau_parts_skipped;
         result->seconds_decode = seconds_since(t0);
         t0 = Clock::now();
         report("mesh", 0, 3);
@@ -423,11 +428,11 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         std::string q;
         for (std::size_t k : result->grid_points_per_level) q += (q.empty() ? "" : "+") + std::to_string(k);
         std::fprintf(stderr,
-                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g iso_local=%g near_miss=%zu queries=%s faces=%zu components=%zu "
+                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g iso_local=%g plateau_points=%zu plateau_parts=%zu plateau_too_large=%zu queries=%s faces=%zu components=%zu "
                      "largest=%.4f inner=%d parts_before_inner=%zu inner_parts_removed=%zu inner_area_removed=%.4f open_edges=%lld skipped_quads=%zu decimated_faces=%zu decimated_components=%zu decode_s=%.1f "
                      "blockmesh_s=%.1f mesh_s=%.1f\n",
                      path_name.c_str(), resolution, gc.band_test == SdfBandTest::sigmoid_fp16 ? "sigmoid" : "logit1", gc.dilate, mc_name(gc),
-                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), static_cast<double>(gc.iso_local), near_miss, q.c_str(), result->faces_before_decimation, result->components,
+                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), static_cast<double>(gc.iso_local), near_miss, plateau_parts, plateau_skipped, q.c_str(), result->faces_before_decimation, result->components,
                      result->largest_component_share, inner ? 1 : 0, parts_before_inner, result->inner_parts_removed, result->inner_area_removed, open_before, skipped_quads, mesh.faces.size(), component_sizes(mesh).size(),
                      result->seconds_decode, mesh_seconds, seconds_since(t0));
         std::fflush(stderr);

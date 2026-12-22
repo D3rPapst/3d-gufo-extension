@@ -407,6 +407,32 @@ void LocalIsoTest() {
             Expect(tp::count_open_edges(m) == 0, name + ": closed");
         }
     }
+    // A large flat volume just above 0 (like the hair between strands) is one big plateau part: with a
+    // size cap below its size it is not raised, without the cap it becomes solid.
+    auto blob = [](float x, float y, float z) {
+        return std::max(0.3f, 10.f * std::max({std::fabs(x) - 0.3f, std::fabs(y + 0.3f) - 0.3f, std::fabs(z) - 0.3f}));
+    };
+    const auto cb = Sample(static_cast<std::size_t>(nc), b, blob);
+    std::vector<std::uint16_t> hb(cb.size());
+    for (std::size_t i = 0; i < cb.size(); ++i) hb[i] = tp::ScalarGrid::float_to_half(cb[i]);
+    for (std::size_t cap : {std::size_t{100}, std::size_t{50000}}) {
+        tp::RefineOptions ro;
+        ro.bounds = b;
+        ro.band_test = tp::SdfBandTest::abs_value;
+        ro.band = 1.5f;
+        ro.block_cells = 4;
+        ro.method = tp::SurfaceMethod::mc_lewiner;
+        ro.local_iso = 0.5f;
+        ro.local_max_points = cap;
+        tp::Mesh m;
+        tp::RefineStats st;
+        std::string error;
+        tp::refine_mesh_blockwise(Analytic(blob, nullptr), hb.data(), nc, ro, &m, &st, &error);
+        std::printf("local level, large plateau, cap %zu: parts used %zu, too large %zu, faces %zu\n", cap, st.plateau_parts,
+                    st.plateau_parts_skipped, m.faces.size());
+        if (cap == 100) Expect(m.faces.empty() && st.plateau_parts_skipped == 1, "large plateau above the cap stays untouched");
+        else Expect(!m.faces.empty() && tp::count_open_edges(m) == 0, "plateau below the cap is raised (closed)");
+    }
 }
 
 // Enclosed parts: a shell (outer surface r 0.6, cavity r 0.35), a ball inside the cavity, a small void

@@ -238,25 +238,63 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     // Local level weights on the coarse grid (0..255).
     std::vector<std::uint8_t> lw;
     if (o.local_iso > 0.f && coarse != nullptr) {
-        std::vector<std::uint8_t> mark(nc * nc * nc, 0);
+        // Plateau criterion (tuned on the real field dumps of the Lars chibi, gpu2/kriterium.py): points
+        // with 0 < v <= local_iso and a gradient below local_grad per coarse cell (the rolled hem is a
+        // flat layer just above 0; regular surfaces rise ~0.4-0.8 per cell), grouped into 26-connected
+        // plateau parts; only parts of at most local_max_points are raised (the hair is one large flat
+        // volume and stays at the base level).
+        auto grad = [&](std::size_t x, std::size_t y, std::size_t z) {
+            const std::size_t c[3] = {x, y, z};
+            float g2 = 0.f;
+            for (int a = 0; a < 3; ++a) {
+                std::size_t lo[3] = {x, y, z}, hi[3] = {x, y, z};
+                float span = 2.f;
+                if (c[a] > 0) --lo[a]; else span -= 1.f;
+                if (c[a] + 1 < nc) ++hi[a]; else span -= 1.f;
+                if (span <= 0.f) continue;
+                const float d = (rel(cval(hi[0], hi[1], hi[2]), 0.f) - rel(cval(lo[0], lo[1], lo[2]), 0.f)) / span;
+                g2 += d * d;
+            }
+            return std::sqrt(g2);
+        };
+        std::vector<std::uint64_t> pts;  // plateau points, ascending linear index
         for (std::size_t x = 0; x < nc; ++x)
             for (std::size_t y = 0; y < nc; ++y)
                 for (std::size_t z = 0; z < nc; ++z) {
                     const float s0 = rel(cval(x, y, z), 0.f);
-                    if (!(s0 > 0.f && s0 < o.local_iso)) continue;
-                    const std::size_t c[3] = {x, y, z};
-                    bool minimum = false;
-                    for (int a = 0; a < 3 && !minimum; ++a) {
-                        if (c[a] == 0 || c[a] + 1 >= nc) continue;
-                        std::size_t lo[3] = {x, y, z}, hi[3] = {x, y, z};
-                        --lo[a]; ++hi[a];
-                        // A dip, not a gentle curve: thin shells give a V across the sheet, the side of
-                        // a round body only a shallow minimum along a tangent axis.
-                        const float l = rel(cval(lo[0], lo[1], lo[2]), 0.f), r = rel(cval(hi[0], hi[1], hi[2]), 0.f);
-                        minimum = s0 < l && s0 < r && l + r - 2 * s0 > std::max(0.25f, o.local_iso);
-                    }
-                    if (minimum) { mark[idx3(nc, x, y, z)] = 1; ++st.near_miss_points; }
+                    if (!(s0 > 0.f && s0 <= o.local_iso)) continue;
+                    if (grad(x, y, z) < o.local_grad) pts.push_back(idx3(nc, x, y, z));
                 }
+        std::vector<std::uint32_t> parent(pts.size());
+        for (std::uint32_t i = 0; i < parent.size(); ++i) parent[i] = i;
+        auto findp = [&](std::uint32_t v) {
+            while (parent[v] != v) v = parent[v] = parent[parent[v]];
+            return v;
+        };
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            const std::size_t x = static_cast<std::size_t>(pts[i] / (nc * nc)), y = static_cast<std::size_t>((pts[i] / nc) % nc),
+                              z = static_cast<std::size_t>(pts[i] % nc);
+            for (int dx = 0; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        if (dx == 0 && (dy < 0 || (dy == 0 && dz <= 0))) continue;  // 13 forward neighbours
+                        const long xx = static_cast<long>(x) + dx, yy = static_cast<long>(y) + dy, zz = static_cast<long>(z) + dz;
+                        if (xx >= static_cast<long>(nc) || yy < 0 || zz < 0 || yy >= static_cast<long>(nc) || zz >= static_cast<long>(nc)) continue;
+                        const std::uint64_t q = idx3(nc, static_cast<std::size_t>(xx), static_cast<std::size_t>(yy), static_cast<std::size_t>(zz));
+                        const auto it = std::lower_bound(pts.begin(), pts.end(), q);
+                        if (it == pts.end() || *it != q) continue;
+                        const std::uint32_t a = findp(static_cast<std::uint32_t>(i)), b = findp(static_cast<std::uint32_t>(it - pts.begin()));
+                        if (a != b) parent[std::max(a, b)] = std::min(a, b);
+                    }
+        }
+        std::unordered_map<std::uint32_t, std::size_t> part_size;
+        for (std::uint32_t i = 0; i < parent.size(); ++i) ++part_size[findp(i)];
+        std::vector<std::uint8_t> mark(nc * nc * nc, 0);
+        for (std::uint32_t i = 0; i < parent.size(); ++i)
+            if (part_size[findp(i)] <= o.local_max_points) { mark[pts[i]] = 1; ++st.near_miss_points; }
+        for (const auto& [root, n] : part_size) (n <= o.local_max_points ? st.plateau_parts : st.plateau_parts_skipped) += 1;
+        std::vector<std::uint64_t>().swap(pts);
+        std::vector<std::uint32_t>().swap(parent);
         dilate_box(&mark, nc, 2);
         // One 3^3 box blur (separable) for a smooth fade: weight 255 inside, fractional at the rim.
         lw.assign(mark.size(), 0);
