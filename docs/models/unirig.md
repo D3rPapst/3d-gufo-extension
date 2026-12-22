@@ -19,6 +19,12 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 - with the host patch of the local fork: `POST /v1/3d/rig {"model":"unirig","mesh":"...","seed":42}`
 - `gufo.skeleton_class`: `articulationxl` (default, any object, bones `bone_<i>`) or `vroid`
   (humanoid, VRoid bone names; the model may add hand bones).
+- `gufo.rigid_head` (boolean): after the reskin, every vertex of the skull region (above the head joint, or above the
+  neck when its strongest bone is the head) gets weight 1 on the head joint, so hair, ears and glasses follow the head
+  rigidly; the job log warns `rigid head: N vertices`. Default **on for `vroid`** (head joint `J_Bip_C_Head`) and
+  **off for `articulationxl`**: there the head is a guess (the highest leaf at depth >= 3 whose parent has one child and
+  that lies above every other joint), which on a lamp, tree or crane would stiffen the top. Set it explicitly to override.
+  This is an addition to the original (deliberate difference); `false` gives the raw network weights.
 
 ## Stages
 
@@ -37,7 +43,7 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 Deliberate differences to the original pipeline: no `fast_simplification` to 50 000 faces (samples
 come from the full mesh), voxelisation by a rasteriser instead of pyrender, FP32 instead of the
 bf16 autocast, own random numbers, PTv3 orders fixed (the original shuffles them with `randperm`),
-stable sort of the serialisation codes.
+stable sort of the serialisation codes, optional rigid head (`gufo.rigid_head`, above).
 
 ## Checks (gfx1151, Lars 99 824 vertices, `unirig_gpu_test parity`)
 

@@ -173,6 +173,10 @@ int main() {
                    j2.find("inverseBindMatrices") != std::string::npos && j2.find("\"tip\"") != std::string::npos,
                "rigged glb has skin data");
     }
+    // rigid head default by skeleton class: on for vroid, off for articulationxl (any object)
+    Expect(u::default_rigid_head("vroid"), "rigid head default on for vroid");
+    Expect(!u::default_rigid_head("articulationxl"), "rigid head default off for articulationxl");
+
     std::cout << (failures ? "FAILED" : "OK") << " (" << failures << " failures)\n";
     return failures ? 1 : 0;
 }

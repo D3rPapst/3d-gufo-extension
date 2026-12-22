@@ -73,4 +73,9 @@ struct DecodeOptions {
 // Returns the full id sequence (bos, class, generated ..., eos).
 bool decode_tokens(TokenDecoder& net, const DecodeOptions& o, std::vector<int>* ids, std::string* error);
 
+// Default of the rigid head (RigOptions::rigid_head) when a request does not set it: on for "vroid"
+// (humanoid, the head joint is J_Bip_C_Head), off for "articulationxl" (any object: the heuristic head of a
+// lamp, tree or crane would make its top stiff).
+inline bool default_rigid_head(const std::string& cls) { return cls == "vroid"; }
+
 }  // namespace gufo::unirig
