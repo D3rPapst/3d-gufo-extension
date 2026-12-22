@@ -6,6 +6,7 @@
 // slabs 0.3-1 voxel thick on the coarse lattice, extracted with classic MC, Lewiner and DMC on
 // the coarse lattice and on the refined (2x) lattice; prints parts and holes (genus) per method.
 // Blob guard of the local level and the floater removal (2026-12-22).
+// Bridge guard of the local level (2026-12-22).
 // AI-assisted (Claude Code), 2026-12-21.
 #include <algorithm>
 #include <cmath>
@@ -516,6 +517,86 @@ void BlobGuardTest() {
     }
 }
 
+// Bridge guard of the local level (webbed fingers, 2026-12-22). The ridge of a narrow gap between two
+// bodies is flat and just above 0 like a hem plateau (the gradient cancels by symmetry), so the local
+// level alone fills the gap. (1) Two parallel "fingers" (cylinders, gap 3 coarse cells, field 0.3 in
+// the gap, open on both sides): without the guard they fuse into one part, with it the mesh is the
+// level-0 mesh. (2) A thin shell (centre value -0.4) with a round hole whose field stays at 0.3: the
+// hole must close with the guard on (shallow walls are a shell, not two bodies). (3) The same hole in
+// a thick slab (centre value -1.4) is a real opening between solid walls: the guard keeps it open.
+void BridgeGuardTest() {
+    const int nc = 33;  // coarse cell 1/16
+    const float b = 1.f;
+    auto run = [&](const std::function<float(float, float, float)>& field, float local, bool guard, tp::RefineStats* st) {
+        const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
+        std::vector<std::uint16_t> half(coarse.size());
+        for (std::size_t i = 0; i < coarse.size(); ++i) half[i] = tp::ScalarGrid::float_to_half(coarse[i]);
+        tp::RefineOptions ro;
+        ro.bounds = b;
+        ro.band_test = tp::SdfBandTest::abs_value;
+        ro.band = 1.5f;
+        ro.block_cells = 4;
+        ro.method = tp::SurfaceMethod::mc_lewiner;
+        ro.local_iso = local;
+        ro.bridge_guard = guard;
+        tp::Mesh m;
+        std::string error;
+        Expect(tp::refine_mesh_blockwise(Analytic(field, nullptr), half.data(), nc, ro, &m, st, &error), "bridge guard: refine " + error);
+        return m;
+    };
+    // (1) Two fingers along y, radius 0.15, surfaces at x = +-0.09375 (gap 3 cells), 1 logit per cell.
+    auto fingers = [](float x, float y, float z) {
+        auto cyl = [&](float cx) { return 16.f * std::max(std::sqrt((x - cx) * (x - cx) + z * z) - 0.15f, std::fabs(y) - 0.5f); };
+        const float gap = std::max(0.3f, 16.f * std::max({std::fabs(x) - 0.1f, std::fabs(y) - 0.4f, std::fabs(z) - 0.1f}));
+        return std::min({cyl(-0.24375f), cyl(0.24375f), gap});
+    };
+    {
+        tp::RefineStats s0, s_off, s_on;
+        const tp::Mesh level0 = run(fingers, 0.f, true, &s0);
+        const tp::Mesh off = run(fingers, 0.45f, false, &s_off);
+        const tp::Mesh on = run(fingers, 0.45f, true, &s_on);
+        std::printf("bridge guard, fingers: parts level 0 %zu, guard off %zu, guard on %zu; plateau points off %zu / on %zu, bridging points %zu in %zu part(s); "
+                    "vertices level 0 %zu, on %zu\n",
+                    tp::component_sizes(level0).size(), tp::component_sizes(off).size(), tp::component_sizes(on).size(), s_off.near_miss_points,
+                    s_on.near_miss_points, s_on.bridge_points, s_on.plateau_parts_bridging, level0.vertices.size(), on.vertices.size());
+        Expect(tp::component_sizes(level0).size() == 2, "fingers: separate at level 0");
+        Expect(s_off.near_miss_points > 0 && s_off.bridge_points == 0, "fingers, guard off: the gap ridge counts as a plateau");
+        Expect(tp::component_sizes(off).size() == 1, "fingers, guard off: the local level fuses them (webbing)");
+        Expect(s_on.bridge_points > 0 && s_on.plateau_parts_bridging >= 1, "fingers, guard on: bridging points found");
+        Expect(tp::component_sizes(on).size() == 2, "fingers, guard on: stay separate");
+        Expect(on.vertices.size() == level0.vertices.size() && on.faces.size() == level0.faces.size(), "fingers, guard on: same mesh as level 0");
+        Expect(tp::count_open_edges(on) == 0 && tp::count_open_edges(off) == 0, "fingers: closed");
+    }
+    // (2) / (3) A plate |y| < h with a round hole of radius 0.15 whose field stays at 0.3 (never inside).
+    for (int thick = 0; thick < 2; ++thick) {
+        const float h = thick ? 0.14f : 0.04f;  // centre value -1.4 (solid slab) or -0.4 (thin shell)
+        auto plate = [h](float x, float y, float z) {
+            const float sheet = 10.f * std::max({std::fabs(y) - h, std::fabs(x) - 0.6f, std::fabs(z) - 0.6f});
+            const float hole = std::min(0.3f, 10.f * (0.15f - std::sqrt(x * x + z * z)));
+            return std::max(sheet, hole);
+        };
+        tp::RefineStats s0, s_off, s_on;
+        const Topo t0 = Topology(run(plate, 0.f, true, &s0));
+        const tp::Mesh off = run(plate, 0.45f, false, &s_off);
+        const tp::Mesh on = run(plate, 0.45f, true, &s_on);
+        const Topo t_off = Topology(off), t_on = Topology(on);
+        const std::string name = thick ? "hole in a thick slab" : "hole in a thin shell";
+        std::printf("bridge guard, %s: genus level 0 %ld, guard off %ld, guard on %ld; plateau points on %zu, bridging points %zu\n", name.c_str(),
+                    t0.genus, t_off.genus, t_on.genus, s_on.near_miss_points, s_on.bridge_points);
+        Expect(t0.parts == 1 && t0.genus == 1, name + ": open at level 0");
+        Expect(t_off.parts == 1 && t_off.genus == 0, name + ", guard off: the local level closes it");
+        Expect(tp::count_open_edges(on) == 0 && tp::count_open_edges(off) == 0, name + ": closed mesh");
+        if (!thick) {
+            Expect(s_on.bridge_points == 0, name + ": not a bridge (shallow walls)");
+            Expect(t_on.parts == 1 && t_on.genus == 0, name + ", guard on: still closes");
+            Expect(on.vertices.size() == off.vertices.size(), name + ": the guard changes nothing");
+        } else {
+            Expect(s_on.bridge_points > 0, name + ": a gap between solid walls, open on both sides");
+            Expect(t_on.parts == 1 && t_on.genus == 1, name + ", guard on: stays open");
+        }
+    }
+}
+
 // Enclosed parts: a shell (outer surface r 0.6, cavity r 0.35), a ball inside the cavity, a small void
 // bubble inside the shell material and a ball outside. After remove_inner_parts only the outer
 // surface and the outside ball are left (cavity shell, inner ball and bubble removed).
@@ -797,6 +878,7 @@ int main() {
     IsoLevelTest();
     LocalIsoTest();
     BlobGuardTest();
+    BridgeGuardTest();
     InnerPartsTest();
     FlashGridTest();
     ThinSheetStudy();
