@@ -64,9 +64,13 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // (overrides the request; also 1536, 2048), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
 // decoder is negative inside, so a positive level thickens thin parts; band and sign tests follow the
 // level), GUFO_TRIPOSG_ISO_LOCAL=<raise> (resolution >= 1024 only: raise the level by up to <raise>
-// only on small flat plateaus just above the surface, see RefineOptions::local_iso;
-// GUFO_TRIPOSG_ISO_LOCAL_GRAD / _MAX tune it), GUFO_TRIPOSG_DUMP (field dump,
+// only on small flat plateaus just above the surface, see RefineOptions::local_iso; default
+// kDefaultIsoLocal, 0 = off; GUFO_TRIPOSG_ISO_LOCAL_GRAD / _MAX tune it), GUFO_TRIPOSG_DUMP (field dump,
 // see dump_field).
+// Local level on by default: closes rolled hems and jacket flaps whose field hovers just above 0
+// (tuned on field dumps, triposg.md "Local level"); only used at resolution >= 1024.
+constexpr float kDefaultIsoLocal = 0.45f;
+
 struct GeometryChoice {
     SdfBandTest band_test = SdfBandTest::sigmoid_fp16;
     float band = GeometryConfig::band_threshold;
@@ -77,7 +81,7 @@ struct GeometryChoice {
     bool flash = false;
     int resolution = 0;  // 0 = as requested
     float iso = 0.f;
-    float iso_local = 0.f;
+    float iso_local = kDefaultIsoLocal;
 };
 
 GeometryChoice geometry_choice() {
