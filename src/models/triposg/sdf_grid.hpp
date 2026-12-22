@@ -38,6 +38,7 @@ struct SdfGridOptions {
     SdfBandTest band_test = SdfBandTest::abs_value;
     float band = 1.f;                      // abs_value: |value| < band marks a point as near
     int dilate = 1;                        // neighbourhood (in coarse voxels) added to the band
+    float iso = 0.f;                       // level: band and sign tests use (value - iso), decoder sign convention
     std::size_t chunk = 1 << 20;           // points per query batch
     std::function<void(const std::string&)> progress;
     // Numeric progress: points of level `level` (0-based, of levels.size()) evaluated so far

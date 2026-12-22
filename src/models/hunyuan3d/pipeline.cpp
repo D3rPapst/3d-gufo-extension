@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include "src/models/hunyuan3d/config.hpp"
 #include "src/models/hunyuan3d/mesh_clean.hpp"
+#include "src/models/triposg/mesh_inner.hpp"
 #include "src/models/hunyuan3d/preprocess.hpp"
 #include "src/models/hunyuan3d/sampler.hpp"
 #include "src/models/triposg/dinov2.hpp"
@@ -177,6 +180,12 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     triposg::Mesh mesh = triposg::marching_cubes(sg, mo);
     grid.half.clear();
     grid.half.shrink_to_fit();
+    // Enclosed parts first (any size), then small floaters; GUFO_HY3D_INNER=0 switches the first off.
+    if (const char* e = std::getenv("GUFO_HY3D_INNER"); !(e && std::string(e) == "0")) {
+        const triposg::InnerPartsStats is = triposg::remove_inner_parts(&mesh);
+        m.stats.inner_parts_removed = is.removed_parts;
+        m.stats.inner_area_removed = is.removed_area_share;
+    }
     const FloaterStats fs = remove_floaters(&mesh, Config::floater_ratio);
     m.stats.floaters_removed = fs.removed_components;
     m.stats.floater_faces_removed = fs.removed_faces;

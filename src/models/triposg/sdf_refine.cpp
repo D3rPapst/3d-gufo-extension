@@ -12,6 +12,7 @@ namespace gufo::triposg {
 namespace {
 
 constexpr float kSentinel = -10000.f;  // the original's "not queried" value on intermediate levels
+constexpr float kLevelMargin = 1e-2f;  // samples closer to the level are moved off it
 
 inline std::size_t idx3(std::size_t n, std::size_t x, std::size_t y, std::size_t z) { return (x * n + y) * n + z; }
 
@@ -21,13 +22,14 @@ int sign_of(float v) { return v > 0.f ? 1 : v < 0.f ? -1 : 0; }
 
 // extract_near_surface_volume_fn (mc_level 0) + |v| < near: invalid points (sentinel) are never
 // marked, invalid neighbours count as the point itself, the border replicates.
-std::vector<std::uint8_t> flash_near(const std::vector<float>& g, std::size_t n, float near) {
+std::vector<std::uint8_t> flash_near(const std::vector<float>& g, std::size_t n, float near, float iso) {
     std::vector<std::uint8_t> m(g.size(), 0);
     for (std::size_t x = 0; x < n; ++x)
         for (std::size_t y = 0; y < n; ++y)
             for (std::size_t z = 0; z < n; ++z) {
-                const float v = g[idx3(n, x, y, z)];
-                if (!(v > -9000.f)) continue;
+                const float raw = g[idx3(n, x, y, z)];
+                if (!(raw > -9000.f)) continue;
+                const float v = raw - iso;
                 if (std::fabs(v) < near) { m[idx3(n, x, y, z)] = 1; continue; }
                 const int s = sign_of(v);
                 const std::size_t c[3] = {x, y, z};
@@ -38,8 +40,8 @@ std::vector<std::uint8_t> flash_near(const std::vector<float>& g, std::size_t n,
                         if (d < 0 && q[a] == 0) continue;
                         if (d > 0 && q[a] + 1 >= n) continue;
                         q[a] = d < 0 ? q[a] - 1 : q[a] + 1;
-                        float w = g[idx3(n, q[0], q[1], q[2])];
-                        if (!(w > -9000.f)) w = v;
+                        const float wr = g[idx3(n, q[0], q[1], q[2])];
+                        const float w = wr > -9000.f ? wr - iso : v;
                         if (sign_of(w) != s) differs = true;
                     }
                 if (differs) m[idx3(n, x, y, z)] = 1;
@@ -61,6 +63,15 @@ bool query_points(const SdfQuery& query, std::vector<float>& points, std::vector
 }
 
 }  // namespace
+
+void nudge_off_level(std::vector<std::uint16_t>* half, float level, float margin) {
+    const std::uint16_t up = ScalarGrid::float_to_half(level + margin), down = ScalarGrid::float_to_half(level - margin);
+    for (std::uint16_t& h : *half) {
+        const float v = ScalarGrid::half_to_float(h);
+        if (std::isnan(v) || std::fabs(v - level) >= margin) continue;
+        h = v < level ? down : up;
+    }
+}
 
 void dilate_box(std::vector<std::uint8_t>* mask, std::size_t n, int r) {
     if (r <= 0 || n == 0) return;
@@ -123,7 +134,7 @@ bool extract_flash_grid(const SdfQuery& query, const FlashGridOptions& o, SdfGri
     for (std::size_t level = 1; level < o.points.size(); ++level) {
         const bool last = level + 1 == o.points.size();
         const std::size_t nf = static_cast<std::size_t>(o.points[level]);
-        std::vector<std::uint8_t> near = flash_near(grid, nc, o.near);
+        std::vector<std::uint8_t> near = flash_near(grid, nc, o.near, o.iso);
         if (!last) dilate_box(&near, nc, 2);  // two 3^3 dilations on the coarse level
         std::vector<std::uint8_t> mark(nf * nf * nf, 0);
         for (std::size_t x = 0; x < nc; ++x)
@@ -220,6 +231,75 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     st.fine_points = nf;
     const float b = o.bounds;
     auto cval = [&](std::size_t x, std::size_t y, std::size_t z) { return ScalarGrid::half_to_float(coarse[idx3(nc, x, y, z)]); };
+    // Level handling: rel() is the value relative to the (local) level, negative inside; shifted()
+    // the raw value moved by the level (for the band test on raw logits).
+    auto rel = [&](float v, float level) { return (o.inside_positive ? -v : v) - level; };
+    auto shifted = [&](float v, float level) { return o.inside_positive ? v + level : v - level; };
+    // Local level weights on the coarse grid (0..255).
+    std::vector<std::uint8_t> lw;
+    if (o.local_iso > 0.f && coarse != nullptr) {
+        std::vector<std::uint8_t> mark(nc * nc * nc, 0);
+        for (std::size_t x = 0; x < nc; ++x)
+            for (std::size_t y = 0; y < nc; ++y)
+                for (std::size_t z = 0; z < nc; ++z) {
+                    const float s0 = rel(cval(x, y, z), 0.f);
+                    if (!(s0 > 0.f && s0 < o.local_iso)) continue;
+                    const std::size_t c[3] = {x, y, z};
+                    bool minimum = false;
+                    for (int a = 0; a < 3 && !minimum; ++a) {
+                        if (c[a] == 0 || c[a] + 1 >= nc) continue;
+                        std::size_t lo[3] = {x, y, z}, hi[3] = {x, y, z};
+                        --lo[a]; ++hi[a];
+                        // A dip, not a gentle curve: thin shells give a V across the sheet, the side of
+                        // a round body only a shallow minimum along a tangent axis.
+                        const float l = rel(cval(lo[0], lo[1], lo[2]), 0.f), r = rel(cval(hi[0], hi[1], hi[2]), 0.f);
+                        minimum = s0 < l && s0 < r && l + r - 2 * s0 > std::max(0.25f, o.local_iso);
+                    }
+                    if (minimum) { mark[idx3(nc, x, y, z)] = 1; ++st.near_miss_points; }
+                }
+        dilate_box(&mark, nc, 2);
+        // One 3^3 box blur (separable) for a smooth fade: weight 255 inside, fractional at the rim.
+        lw.assign(mark.size(), 0);
+        for (std::size_t i = 0; i < mark.size(); ++i) lw[i] = mark[i] ? 255 : 0;
+        std::vector<std::uint8_t>().swap(mark);
+        std::vector<float> line(nc);
+        for (int axis = 0; axis < 3; ++axis)
+            for (std::size_t a = 0; a < nc; ++a)
+                for (std::size_t b2 = 0; b2 < nc; ++b2) {
+                    auto at = [&](std::size_t i) -> std::uint8_t& {
+                        return axis == 0 ? lw[idx3(nc, i, a, b2)] : axis == 1 ? lw[idx3(nc, a, i, b2)] : lw[idx3(nc, a, b2, i)];
+                    };
+                    bool any = false;
+                    for (std::size_t i = 0; i < nc; ++i) { line[i] = at(i); any |= line[i] != 0.f; }
+                    if (!any) continue;
+                    for (std::size_t i = 0; i < nc; ++i) {
+                        const float l = i > 0 ? line[i - 1] : line[i], r = i + 1 < nc ? line[i + 1] : line[i];
+                        at(i) = static_cast<std::uint8_t>(std::lround((l + line[i] + r) / 3.f));
+                    }
+                }
+    }
+    auto clevel = [&](std::size_t i) { return lw.empty() ? o.iso_level : o.iso_level + o.local_iso * static_cast<float>(lw[i]) / 255.f; };
+    // Level at a fine point: trilinear from the coarse weights.
+    auto flevel = [&](long fx, long fy, long fz) -> float {
+        if (lw.empty()) return o.iso_level;
+        const long f[3] = {fx, fy, fz};
+        std::size_t i0[3], i1[3];
+        float t[3];
+        for (int a = 0; a < 3; ++a) {
+            i0[a] = static_cast<std::size_t>(f[a] / (std::max(2, o.factor)));
+            const long r = f[a] % std::max(2, o.factor);
+            i1[a] = r ? i0[a] + 1 : i0[a];
+            t[a] = static_cast<float>(r) / static_cast<float>(std::max(2, o.factor));
+        }
+        float w = 0.f;
+        for (int c = 0; c < 8; ++c) {
+            const int bx = c & 1, by = (c >> 1) & 1, bz = (c >> 2) & 1;
+            const float ww = (bx ? t[0] : 1 - t[0]) * (by ? t[1] : 1 - t[1]) * (bz ? t[2] : 1 - t[2]);
+            if (ww == 0.f) continue;
+            w += ww * static_cast<float>(lw[idx3(nc, bx ? i1[0] : i0[0], by ? i1[1] : i0[1], bz ? i1[2] : i0[2])]);
+        }
+        return o.iso_level + o.local_iso * w / 255.f;
+    };
 
     // Band cells on the coarse grid (as extract_sdf_grid): a near corner or a sign change,
     // dilated by o.dilate cells.
@@ -227,7 +307,7 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     if (!o.dense) {
         std::vector<std::uint8_t> nearp(nc * nc * nc);
         for (std::size_t i = 0; i < nearp.size(); ++i)
-            nearp[i] = sdf_near_surface(ScalarGrid::half_to_float(coarse[i]), o.band_test, o.band) ? 1 : 0;
+            nearp[i] = sdf_near_surface(shifted(ScalarGrid::half_to_float(coarse[i]), clevel(i)), o.band_test, o.band) ? 1 : 0;
         band.assign(m * m * m, 0);
         for (std::size_t x = 0; x < m; ++x)
             for (std::size_t y = 0; y < m; ++y)
@@ -235,9 +315,9 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                     bool pos = false, neg = false, nr = false;
                     for (int c = 0; c < 8; ++c) {
                         const std::size_t i = idx3(nc, x + (c & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1));
-                        const float v = ScalarGrid::half_to_float(coarse[i]);
-                        pos |= v > 0.f;
-                        neg |= v <= 0.f;
+                        const float g = rel(ScalarGrid::half_to_float(coarse[i]), clevel(i));
+                        pos |= g > 0.f;
+                        neg |= g <= 0.f;
                         nr |= nearp[i] != 0;
                     }
                     if ((pos && neg) || nr) band[idx3(m, x, y, z)] = 1;
@@ -291,15 +371,15 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
     const long nfl = static_cast<long>(nf);
     const float fmin[3] = {-b, -b, -b}, fmax[3] = {b, b, b};
     const long npts[3] = {nfl, nfl, nfl};
-    DmcOptions dopt;
-    dopt.iso_level = o.iso_level;
-    dopt.inside_positive = o.inside_positive;
+    DmcOptions dopt;  // the blocks hold values relative to the level, negative inside
+    dopt.iso_level = 0.f;
+    dopt.inside_positive = false;
     DmcBuilder builder(dopt, npts, fmin, fmax);
     Mesh mc_mesh;  // fine index coordinates until the end
     std::unordered_map<std::uint64_t, std::uint32_t> seam;
     MarchingCubesOptions mo;
-    mo.iso_level = o.iso_level;
-    mo.inside_positive = o.inside_positive;
+    mo.iso_level = 0.f;
+    mo.inside_positive = false;
     mo.method = o.method == SurfaceMethod::mc_classic ? MarchingCubesMethod::classic
               : o.method == SurfaceMethod::mc_join    ? MarchingCubesMethod::classic_join_inside
                                                       : MarchingCubesMethod::lewiner;
@@ -341,7 +421,13 @@ bool refine_mesh_blockwise(const SdfQuery& query, const std::uint16_t* coarse, i
                 for (long z = 0; z < pb.size[2]; ++z) {
                     const std::size_t i = (static_cast<std::size_t>(x) * static_cast<std::size_t>(pb.size[1]) + static_cast<std::size_t>(y)) *
                                               static_cast<std::size_t>(pb.size[2]) + static_cast<std::size_t>(z);
-                    if (!is_exact[i]) local[i] = interp(pb.lo[0] + x, pb.lo[1] + y, pb.lo[2] + z);
+                    const long fx = pb.lo[0] + x, fy = pb.lo[1] + y, fz = pb.lo[2] + z;
+                    const float v = is_exact[i] ? local[i] : interp(fx, fy, fz);
+                    // Relative to the (local) level, negative inside; never exactly on it (coincident
+                    // vertices), deterministic per point so block seams agree.
+                    float g = rel(v, flevel(fx, fy, fz));
+                    if (std::fabs(g) < kLevelMargin) g = g < 0.f ? -kLevelMargin : kLevelMargin;
+                    local[i] = g;
                 }
         if (dmc) {
             DmcBlockView view;

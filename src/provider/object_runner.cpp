@@ -546,7 +546,9 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   t += ",\"seconds_total\":" + JsonNumber(seconds);
   if (const std::string a = runner_->attribution(); !a.empty()) t += ",\"attribution\":" + JsonString(a);
   if (!print_json.empty()) t += ",\"print\":" + print_json;
-  if (!out.extra_json.empty()) t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : ",\"rig\":") + out.extra_json;
+  if (!out.extra_json.empty())
+    t += (model_ == Model::kHy3dPaint ? ",\"paint\":" : (model_ == Model::kTriposg || model_ == Model::kHunyuan3d) ? ",\"geometry\":" : ",\"rig\":") +
+         out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);
   return true;

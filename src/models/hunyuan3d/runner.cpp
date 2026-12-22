@@ -2,6 +2,8 @@
 // AI-assisted (Claude Code), 2026-12-03.
 #include "src/models/hunyuan3d/runner.hpp"
 
+#include <cstdio>
+
 #include "src/models/hunyuan3d/config.hpp"
 #include "src/models/hunyuan3d/pipeline.hpp"
 
@@ -37,6 +39,13 @@ public:
         out->seconds_mesh = g.seconds_mesh;
         out->resolution = r.resolution;
         out->print_source = std::move(g.mesh);
+        {
+            const PipelineStats& st = pipeline_->last_stats();
+            char extra[200];
+            std::snprintf(extra, sizeof extra, "{\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f,\"floaters_removed\":%zu}",
+                          st.inner_parts_removed, st.inner_area_removed, st.floaters_removed);
+            out->extra_json = extra;
+        }
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }
