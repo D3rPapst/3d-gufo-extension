@@ -97,7 +97,8 @@ cells, fading over one more), elsewhere it stays 0. On field dumps of a chibi fi
 99 % of the hem cells that the global +0.45 closes (armpit 88 % of 89 %) with 35-48 % of its volume
 change; the hair (one large plateau) changes 3 %, the hands 16 %. The original has no such step
 (it extracts at level 0); this is a deliberate difference. The worker log shows `iso_local=…
-plateau_points=… plateau_parts=… plateau_too_large=…`. Worker environment:
+plateau_points=… plateau_parts=… plateau_too_large=…` (`plateau_points` counts the points that raise the
+level, without bridging points). Worker environment:
 `GUFO_TRIPOSG_ISO_LOCAL=<raise>` (default 0.45, `0` turns it off; alias `GUFO_TRIPOSG_ISO_LOKAL`),
 `GUFO_TRIPOSG_ISO_LOCAL_GRAD=<g>` (gradient limit per coarse cell, default 0.3),
 `GUFO_TRIPOSG_ISO_LOCAL_MAX=<n>` (largest plateau part in coarse points, default 50000). At 256
@@ -113,6 +114,29 @@ separate on the coarse grid (plus one cell) and returns to full over three more 
 chibi dumps this changes nothing but one hair bit. Log `blobs_guarded=…`; off with
 `GUFO_TRIPOSG_ISO_LOCAL_GUARD=0`. Extraction settings do not close the hem: in the dumps the
 field in the gap cells is 0.32-0.44 even at 2048 exact samples, so the level, not the band, matters.
+
+Bridge guard: the ridge of a narrow open gap between two bodies (spread fingers, an arm close to
+the body) looks like a plateau too. With the walls 2-4 coarse cells apart the field stays below
+about 0.45 in the middle and the central difference cancels by symmetry, so the local level alone
+fills the gap: fingers become mittens (measured: webs up to 1.8 coarse cells from either finger,
+gone with `GUFO_TRIPOSG_ISO_LOCAL=0`; 1536 does not help, the plateaus come from the 512 grid).
+A hem hole differs in two ways that the coarse grid shows: its walls are thin shells (field about
+-0.3 inside), and the space behind it is closed by the leg or the body. A plateau point therefore
+counts as *bridging* when, along the 13 lattice directions, (1) in one direction both sides hit
+the inside within 3 coarse steps and fall below -0.6 within two more (two solid walls), and (2)
+in one direction both sides reach a value above 3 within 8 steps without crossing the inside (open
+to the outside on two opposite sides). Bridging points do not raise the level and the weights fade
+out around them (0 within 3 coarse cells, full again 2 cells further). On the chibi field dumps no
+plateau point of the trouser hem, jacket hem or armpit bridges (closed share unchanged: 99 / 99 /
+88 %); on a field rebuilt from the mesh of a figure with thin fingers the webbing drops to 7-19 %
+of its volume. This is a deliberate difference twice over: the original has no local level, and
+a real opening a few cells wide between solid parts now stays open where 2.2.32 closed it. Log
+`plateau_parts_bridging=… bridge_points=…` (and `bridge_points` in the result's extra JSON); off
+with `GUFO_TRIPOSG_ISO_LOCAL_BRIDGE=0`; `GUFO_TRIPOSG_ISO_LOCAL_BRIDGE_WALL=<depth>` (default
+0.6; lower catches thinner fingers but starts to hit cloth layers, 0.4 already costs a few percent
+of the jacket hem) and `GUFO_TRIPOSG_ISO_LOCAL_BRIDGE_RADIUS=<cells>` (default 3) tune it. CPU test:
+`BridgeGuardTest` in `tests/models/triposg/thin_sheet_test.cpp` (two cylinders stay apart, a hole
+in a thin shell still closes, a hole in a thick slab stays open).
 
 **Floaters.** After the enclosed parts, loose parts with fewer than 0.5 % of the faces of the
 largest part are removed before decimation (as Hunyuan3D-2's `FloaterRemover`, own code): the
