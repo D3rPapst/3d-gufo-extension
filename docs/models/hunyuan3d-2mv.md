@@ -29,7 +29,8 @@ The variant is stored in the converted file (`gufo.hunyuan3d_mv.variant`); one s
 - `steps`, `guidance`, `seed`, `gufo.resolution` 256 / 384 / 512 (default 512), `gufo.max_faces`,
   print fields: as for [Hunyuan3D-2.1](hunyuan3d.md).
 - Every image needs an alpha channel (cut-out), like Hunyuan3D-2.1.
-- Telemetry `multiview`: `views` (the tags used, sorted), `model_calls`, `variant`.
+- Telemetry `multiview`: `views` (the tags used, sorted), `model_calls`, `variant`, `inner_parts_removed`,
+  `floaters_removed`.
 
 ## Architecture (from config.yaml and hy3dgen/shapegen of Tencent/Hunyuan3D-2)
 
@@ -42,8 +43,9 @@ The variant is stored in the converted file (`gufo.hunyuan3d_mv.variant`); one s
   QK RMSNorm, no positional encoding, 3072 latent tokens x 64.
 - VAE decoder: the Hunyuan3D-2.1 decoder layout (ShapeVAE of 2.0 and 2.1 are the same code; only
   `num_latents` 3072 and `scale_factor` 0.9990943 differ), run by `src/models/triposg/vae` with
-  `hunyuan3d::vae_shape()`; hierarchical grid, marching cubes (Lewiner, as the original), floater removal and decimation as
-  Hunyuan3D-2.1.
+  `hunyuan3d::vae_shape()`; hierarchical grid, marching cubes (Lewiner, as the original), removal of enclosed parts
+  (`triposg::remove_inner_parts`, parts at least 95 % inside the largest part; `GUFO_HY3D_INNER=0` switches it off, shared
+  with Hunyuan3D-2.1), floater removal and decimation as Hunyuan3D-2.1.
 - The checkpoint holds DiT, VAE and DINO (4.93 GB F16); nothing else is needed.
 
 ## Files

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include "src/models/hunyuan3d/config.hpp"
 #include "src/models/hunyuan3d/mesh_clean.hpp"
@@ -15,6 +17,7 @@
 #include "src/models/triposg/glb_writer.hpp"
 #include "src/models/triposg/marching_cubes.hpp"
 #include "src/models/triposg/mesh_decimate.hpp"
+#include "src/models/triposg/mesh_inner.hpp"
 #include "src/models/triposg/mesh_preview.hpp"
 #include "src/models/triposg/sdf_grid.hpp"
 #include "src/models/triposg/vae.hpp"
@@ -193,6 +196,13 @@ bool Pipeline::Generate(const std::vector<View>& input, const GenerateOptions& o
     if (mesh.faces.empty()) {
         if (error) *error = "the decoder found no surface (empty mesh)";
         return false;
+    }
+    // Enclosed parts first (any size), then small floaters, as in hunyuan3d-2.1;
+    // GUFO_HY3D_INNER=0 switches the first off (shared with Hunyuan3D-2.1).
+    if (const char* e = std::getenv("GUFO_HY3D_INNER"); !(e && std::string(e) == "0")) {
+        const triposg::InnerPartsStats is = triposg::remove_inner_parts(&mesh);
+        m.stats.inner_parts_removed = is.removed_parts;
+        m.stats.inner_area_removed = is.removed_area_share;
     }
     const hunyuan3d::FloaterStats fs = hunyuan3d::remove_floaters(&mesh, Config::floater_ratio);
     m.stats.floaters_removed = fs.removed_components;

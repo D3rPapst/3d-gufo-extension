@@ -50,7 +50,9 @@ public:
         for (int id : pipeline_->last_stats().view_ids)
             tags += (tags.empty() ? "\"" : ",\"") + std::string(kViewTags[static_cast<std::size_t>(id)]) + "\"";
         out->extra_json = "{\"views\":[" + tags + "],\"model_calls\":" + std::to_string(pipeline_->last_stats().model_calls) +
-                          ",\"variant\":\"" + pipeline_->info().variant + "\"}";
+                          ",\"variant\":\"" + pipeline_->info().variant + "\"" +
+                          ",\"inner_parts_removed\":" + std::to_string(pipeline_->last_stats().inner_parts_removed) +
+                          ",\"floaters_removed\":" + std::to_string(pipeline_->last_stats().floaters_removed) + "}";
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }

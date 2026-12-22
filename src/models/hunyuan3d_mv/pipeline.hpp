@@ -34,6 +34,8 @@ struct PipelineStats {
     std::vector<int> view_ids;        // as used (sorted)
     int model_calls = 0;
     std::size_t floaters_removed = 0;
+    std::size_t inner_parts_removed = 0;  // enclosed parts removed before decimation
+    double inner_area_removed = 0.0;      // their share of the surface area
 };
 
 class Pipeline {
