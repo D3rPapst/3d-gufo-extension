@@ -60,6 +60,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_triposg_dinov2_positions_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_triposg_dinov2_cpu_test": {
       "requires": [
         "testing"
