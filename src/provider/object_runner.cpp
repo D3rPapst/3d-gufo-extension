@@ -631,10 +631,11 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
   if (islands.dropped > 0)
     t += ",\"alpha_islands_dropped\":" + std::to_string(islands.dropped) + ",\"alpha_pixels_dropped\":" + std::to_string(islands.dropped_pixels);
   if (!out.extra_json.empty())
-    t += (model_ == Model::kHy3dPaint      ? ",\"paint\":"
-          : model_ == Model::kTrellis2    ? ",\"mesh\":"
-          : model_ == Model::kHunyuan3dMv ? ",\"multiview\":"
-                                          : ",\"rig\":") +
+    t += (model_ == Model::kHy3dPaint                               ? ",\"paint\":"
+          : model_ == Model::kTrellis2                              ? ",\"mesh\":"
+          : model_ == Model::kHunyuan3dMv                           ? ",\"multiview\":"
+          : (model_ == Model::kTriposg || model_ == Model::kHunyuan3d) ? ",\"geometry\":"
+                                                                    : ",\"rig\":") +
          out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);

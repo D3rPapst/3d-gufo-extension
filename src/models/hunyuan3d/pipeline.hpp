@@ -24,6 +24,8 @@ using GenerateProgress = triposg::GenerateProgress;
 
 struct PipelineStats {
     std::size_t floaters_removed = 0, floater_faces_removed = 0;
+    std::size_t inner_parts_removed = 0;  // parts enclosed by the largest part (triposg/mesh_inner.hpp)
+    double inner_area_removed = 0;
     std::size_t grid_points = 0;   // decoder queries of the last run
     std::vector<int> grid_levels;  // samples per axis per level (config.hpp grid_levels)
     std::vector<std::size_t> grid_points_per_level;

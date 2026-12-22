@@ -17,6 +17,7 @@
 #include "src/models/triposg/glb_writer.hpp"
 #include "src/models/triposg/marching_cubes.hpp"
 #include "src/models/triposg/mesh_decimate.hpp"
+#include "src/models/triposg/mesh_inner.hpp"
 #include "src/models/triposg/mesh_preview.hpp"
 #include "src/models/triposg/npy.hpp"
 #include "src/models/triposg/preprocess.hpp"
@@ -61,8 +62,10 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // queries), GUFO_TRIPOSG_PATH=flash (the original's default flash_extract_geometry: 64 -> 127 ->
 // 253 -> 505 points, unqueried points NaN, dual marching cubes), GUFO_TRIPOSG_RES=256|512|1024
 // (overrides the request; also 1536, 2048), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
-// decoder is negative inside, so a positive level thickens thin parts), GUFO_TRIPOSG_DUMP (field
-// dump, see dump_field).
+// decoder is negative inside, so a positive level thickens thin parts; band and sign tests follow the
+// level), GUFO_TRIPOSG_ISO_LOCAL=<raise> (resolution >= 1024 only: raise the level by up to <raise>
+// only around near-miss thin shells, see RefineOptions::local_iso), GUFO_TRIPOSG_DUMP (field dump,
+// see dump_field).
 struct GeometryChoice {
     SdfBandTest band_test = SdfBandTest::sigmoid_fp16;
     float band = GeometryConfig::band_threshold;
@@ -73,6 +76,7 @@ struct GeometryChoice {
     bool flash = false;
     int resolution = 0;  // 0 = as requested
     float iso = 0.f;
+    float iso_local = 0.f;
 };
 
 GeometryChoice geometry_choice() {
@@ -89,6 +93,8 @@ GeometryChoice geometry_choice() {
     if (const char* p = std::getenv("GUFO_TRIPOSG_PATH"); p && std::string(p) == "flash") g.flash = true;
     if (const char* r = std::getenv("GUFO_TRIPOSG_RES"); r && *r) g.resolution = std::atoi(r);
     if (const char* i = std::getenv("GUFO_TRIPOSG_ISO"); i && *i) g.iso = static_cast<float>(std::atof(i));
+    if (const char* i = std::getenv("GUFO_TRIPOSG_ISO_LOCAL"); i && *i) g.iso_local = static_cast<float>(std::atof(i));
+    if (const char* i = std::getenv("GUFO_TRIPOSG_ISO_LOKAL"); i && *i) g.iso_local = static_cast<float>(std::atof(i));  // alias
     return g;
 }
 
@@ -257,7 +263,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     if (!dump_field(query, error)) return false;
     report("decode", 0, 1000);
     Mesh mesh;
-    std::size_t skipped_quads = 0;
+    std::size_t skipped_quads = 0, near_miss = 0;
     std::string path_name;
     double mesh_seconds = 0;
     if (gc.flash) {
@@ -265,6 +271,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         path_name = "flash505";
         FlashGridOptions fo;
         fo.bounds = GeometryConfig::bounds;
+        fo.iso = gc.iso;
         if (resolution < 512) fo.points = {64, 127, 253};
         fo.progress_points = [&](int level, std::size_t done, std::size_t total) {
             const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
@@ -277,6 +284,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         result->seconds_decode = seconds_since(t0);
         t0 = Clock::now();
         report("mesh", 0, 3);
+        nudge_off_level(&grid.half, gc.iso);
         ScalarGrid sg;
         sg.half_values = grid.half.data();
         sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
@@ -298,6 +306,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
             go.band_test = gc.band_test;
             go.band = gc.band;
             go.dilate = gc.dilate;
+            go.iso = gc.iso;
             go.chunk = 32768;
             go.progress_points = [&](int level, std::size_t done, std::size_t total) {
                 const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
@@ -319,6 +328,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
                   : gc.mc == MarchingCubesMethod::classic ? SurfaceMethod::mc_classic
                   : gc.mc == MarchingCubesMethod::classic_join_inside ? SurfaceMethod::mc_join : SurfaceMethod::mc_lewiner;
         ro.iso_level = gc.iso;
+        ro.local_iso = gc.iso_local;
         ro.inside_positive = false;
         const double base = gc.dense ? 0.0 : 0.3;
         ro.progress = [&](std::size_t done, std::size_t total) {
@@ -333,6 +343,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         grid.half.shrink_to_fit();
         result->grid_points_per_level.push_back(rs.queried);
         skipped_quads = rs.skipped_quads;
+        near_miss = rs.near_miss_points;
         result->seconds_decode = seconds_since(t0);
         t0 = Clock::now();
         report("mesh", 0, 3);
@@ -344,6 +355,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         go.band_test = gc.band_test;
         go.band = gc.band;
         go.dilate = gc.dilate;
+        go.iso = gc.iso;
         go.chunk = 32768;
         // Progress in 1/1000 of the decode. The band size is known only when level 1 starts: until
         // then the coarse grid counts as `coarse_share` (band estimated at 60 % of the coarse
@@ -361,6 +373,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         result->grid_points_per_level = grid.queried_per_level;
         t0 = Clock::now();
         report("mesh", 0, 3);
+        nudge_off_level(&grid.half, gc.iso);  // no vertex exactly on a (half-quantised) sample
         ScalarGrid sg;
         sg.half_values = grid.half.data();
         sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
@@ -379,6 +392,17 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         }
     }
     report("decode", 1000, 1000);
+    // Enclosed bubbles / inner walls / cavity shells inside the largest part (invisible, but parts
+    // and faces): removed before decimation unless switched off (GUFO_TRIPOSG_INNER=0).
+    bool inner = o.remove_inner_parts;
+    if (const char* e = std::getenv("GUFO_TRIPOSG_INNER"); e && std::string(e) == "0") inner = false;
+    std::size_t parts_before_inner = 0;
+    if (inner) {
+        const InnerPartsStats is = remove_inner_parts(&mesh);
+        parts_before_inner = is.parts;
+        result->inner_parts_removed = is.removed_parts;
+        result->inner_area_removed = is.removed_area_share;
+    }
     result->faces_before_decimation = mesh.faces.size();
     const std::vector<std::size_t> parts = component_sizes(mesh);
     result->components = parts.size();
@@ -399,12 +423,12 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
         std::string q;
         for (std::size_t k : result->grid_points_per_level) q += (q.empty() ? "" : "+") + std::to_string(k);
         std::fprintf(stderr,
-                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g queries=%s faces=%zu components=%zu "
-                     "largest=%.4f open_edges=%lld skipped_quads=%zu decimated_faces=%zu decimated_components=%zu decode_s=%.1f "
+                     "triposg: geometry path=%s res=%d band=%s dilate=%d mc=%s dense=%d iso=%g iso_local=%g near_miss=%zu queries=%s faces=%zu components=%zu "
+                     "largest=%.4f inner=%d parts_before_inner=%zu inner_parts_removed=%zu inner_area_removed=%.4f open_edges=%lld skipped_quads=%zu decimated_faces=%zu decimated_components=%zu decode_s=%.1f "
                      "blockmesh_s=%.1f mesh_s=%.1f\n",
                      path_name.c_str(), resolution, gc.band_test == SdfBandTest::sigmoid_fp16 ? "sigmoid" : "logit1", gc.dilate, mc_name(gc),
-                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), q.c_str(), result->faces_before_decimation, result->components,
-                     result->largest_component_share, open_before, skipped_quads, mesh.faces.size(), component_sizes(mesh).size(),
+                     gc.dense ? 1 : 0, static_cast<double>(gc.iso), static_cast<double>(gc.iso_local), near_miss, q.c_str(), result->faces_before_decimation, result->components,
+                     result->largest_component_share, inner ? 1 : 0, parts_before_inner, result->inner_parts_removed, result->inner_area_removed, open_before, skipped_quads, mesh.faces.size(), component_sizes(mesh).size(),
                      result->seconds_decode, mesh_seconds, seconds_since(t0));
         std::fflush(stderr);
     }

@@ -4,6 +4,8 @@
 
 #include "src/models/triposg/pipeline.hpp"
 
+#include <cstdio>
+
 namespace gufo::triposg {
 namespace {
 
@@ -35,6 +37,10 @@ public:
         out->seconds_decode = g.seconds_decode;
         out->seconds_mesh = g.seconds_mesh;
         out->print_source = std::move(g.mesh);
+        char extra[160];
+        std::snprintf(extra, sizeof extra, "{\"components\":%zu,\"inner_parts_removed\":%zu,\"inner_area_removed\":%.5f}",
+                      g.components, g.inner_parts_removed, g.inner_area_removed);
+        out->extra_json = extra;
         return true;
     }
     std::size_t weight_bytes() const override { return pipeline_->weight_bytes(); }

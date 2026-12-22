@@ -15,6 +15,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <map>
+#include <tuple>
+#include <utility>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -22,6 +24,7 @@
 
 #include "src/models/triposg/dual_marching_cubes.hpp"
 #include "src/models/triposg/marching_cubes.hpp"
+#include "src/models/triposg/mesh_inner.hpp"
 #include "src/models/triposg/sdf_refine.hpp"
 
 namespace tp = gufo::triposg;
@@ -179,7 +182,9 @@ void BlockwiseMatchesDenseTest(int factor) {
         const float bar = std::max(std::fabs(y) - 0.03f, std::max(std::fabs(z) - 0.05f, std::fabs(x) - 0.5f));
         return 10.f * std::min({s1, s2, bar});
     };
-    const auto dense = Sample(nf, b, field);
+    auto dense = Sample(nf, b, field);
+    for (float& v : dense)  // the refinement keeps samples 0.01 off the level
+        if (std::fabs(v) < 1e-2f) v = v < 0.f ? -1e-2f : 1e-2f;
     for (auto method : {tp::SurfaceMethod::mc_lewiner, tp::SurfaceMethod::mc_classic, tp::SurfaceMethod::dmc}) {
         tp::Mesh ref;
         if (method == tp::SurfaceMethod::dmc) ref = tp::dual_marching_cubes(Grid(dense, nf, b), {});
@@ -287,6 +292,157 @@ void BlockSeamConsistencyTest() {
                 Expect(tp::count_open_edges(m) == 0, "seam " + name + ": closed (" + std::to_string(tp::count_open_edges(m)) + " open)");
                 Expect(call > 10, "seam " + name + ": many query calls");
             }
+}
+
+// Edges not shared by exactly two faces after welding identical positions (as the GLB check does).
+std::size_t WeldedBadEdges(const tp::Mesh& m) {
+    std::map<std::tuple<float, float, float>, std::uint32_t> pos;
+    std::vector<std::uint32_t> id(m.vertices.size());
+    for (std::size_t i = 0; i < m.vertices.size(); ++i)
+        id[i] = pos.emplace(std::make_tuple(m.vertices[i].x, m.vertices[i].y, m.vertices[i].z), static_cast<std::uint32_t>(pos.size())).first->second;
+    std::unordered_map<std::uint64_t, int> e;
+    for (const auto& f : m.faces) {
+        const std::uint32_t a = id[f[0]], b = id[f[1]], c = id[f[2]];
+        if (a == b || b == c || a == c) continue;
+        for (auto [u, v] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}}) ++e[static_cast<std::uint64_t>(std::min(u, v)) << 32 | std::max(u, v)];
+    }
+    std::size_t bad = 0;
+    for (const auto& [k, n] : e) bad += n != 2;
+    return bad;
+}
+
+// Level != 0 on a half-quantised grid: band and sign tests follow the level, no vertex lands on a
+// sample (coincident positions), the mesh stays closed after welding positions.
+void IsoLevelTest() {
+    const int nc = 33;
+    const float b = 1.f;
+    auto field = [](float x, float y, float z) {
+        const float s1 = std::sqrt((x - 0.3f) * (x - 0.3f) + y * y + z * z) - 0.28f;
+        const float s2 = std::sqrt((x + 0.35f) * (x + 0.35f) + (y - 0.1f) * (y - 0.1f) + z * z) - 0.22f;
+        const float v = 10.f * std::min(s1, s2);
+        return std::round(v * 64.f) / 64.f;  // many samples exactly on the level 0.5
+    };
+    const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
+    std::vector<std::uint16_t> half(coarse.size());
+    for (std::size_t i = 0; i < coarse.size(); ++i) half[i] = tp::ScalarGrid::float_to_half(coarse[i]);
+    for (auto method : {tp::SurfaceMethod::mc_lewiner, tp::SurfaceMethod::dmc}) {
+        tp::RefineOptions ro;
+        ro.bounds = b;
+        ro.band_test = tp::SdfBandTest::abs_value;
+        ro.band = 0.3f;   // narrow band: the level-0.5 surface lies outside a band centred on 0
+        ro.dilate = 0;
+        ro.block_cells = 4;
+        ro.batch_points = 900;
+        ro.method = method;
+        ro.iso_level = 0.5f;
+        tp::Mesh m;
+        tp::RefineStats st;
+        std::string error;
+        Expect(tp::refine_mesh_blockwise(Analytic(field, nullptr), half.data(), nc, ro, &m, &st, &error), "iso refine ok " + error);
+        const std::string name = method == tp::SurfaceMethod::dmc ? "dmc" : "lewiner";
+        Expect(st.skipped_quads == 0, "iso 0.5 " + name + ": no skipped quads");
+        Expect(tp::count_open_edges(m) == 0, "iso 0.5 " + name + ": closed (" + std::to_string(tp::count_open_edges(m)) + ")");
+        Expect(WeldedBadEdges(m) == 0 || method == tp::SurfaceMethod::dmc, "iso 0.5 " + name + ": closed after welding positions (" + std::to_string(WeldedBadEdges(m)) + ")");
+        Expect(tp::component_sizes(m).size() == 2, "iso 0.5 " + name + ": two lobes (" + std::to_string(tp::component_sizes(m).size()) + ")");
+    }
+    // 512 path: whole half grid, level 0.5.
+    auto h = half;
+    tp::nudge_off_level(&h, 0.5f);
+    tp::ScalarGrid g;
+    g.half_values = h.data();
+    g.nx = g.ny = g.nz = static_cast<std::size_t>(nc);
+    for (int a = 0; a < 3; ++a) { g.min[a] = -b; g.max[a] = b; }
+    tp::MarchingCubesOptions mo;
+    mo.inside_positive = false;
+    mo.iso_level = 0.5f;
+    mo.method = tp::MarchingCubesMethod::lewiner;
+    const tp::Mesh m = tp::marching_cubes(g, mo);
+    Expect(tp::count_open_edges(m) == 0 && WeldedBadEdges(m) == 0, "iso 0.5 whole grid lewiner closed after welding positions");
+}
+
+// Local level: a sphere plus a sheet whose field only reaches +0.3 (never inside). With a local raise
+// of 0.5 the sheet appears, the sphere far from it keeps its radius, the mesh stays closed.
+void LocalIsoTest() {
+    const int nc = 33;
+    const float b = 1.f;
+    auto field = [](float x, float y, float z) {
+        const float sphere = 10.f * (std::sqrt(x * x + (y - 0.35f) * (y - 0.35f) + z * z) - 0.3f);
+        const float sheet = std::max(0.3f, 10.f * std::max({std::fabs(y + 0.4f), std::fabs(x) - 0.5f, std::fabs(z) - 0.5f}));
+        return std::min(sphere, sheet);
+    };
+    const auto coarse = Sample(static_cast<std::size_t>(nc), b, field);
+    std::vector<std::uint16_t> half(coarse.size());
+    for (std::size_t i = 0; i < coarse.size(); ++i) half[i] = tp::ScalarGrid::float_to_half(coarse[i]);
+    for (auto method : {tp::SurfaceMethod::mc_lewiner, tp::SurfaceMethod::dmc}) {
+        for (float local : {0.f, 0.5f}) {
+            tp::RefineOptions ro;
+            ro.bounds = b;
+            ro.band_test = tp::SdfBandTest::abs_value;
+            ro.band = 1.5f;
+            ro.block_cells = 4;
+            ro.method = method;
+            ro.local_iso = local;
+            tp::Mesh m;
+            tp::RefineStats st;
+            std::string error;
+            tp::refine_mesh_blockwise(Analytic(field, nullptr), half.data(), nc, ro, &m, &st, &error);
+            std::size_t sheet = 0;
+            float rmin = 9, rmax = 0;
+            for (const auto& v : m.vertices) {
+                if (std::fabs(v.y + 0.4f) < 0.05f) ++sheet;
+                if (v.y > 0.2f) {
+                    const float r = std::sqrt(v.x * v.x + (v.y - 0.35f) * (v.y - 0.35f) + v.z * v.z);
+                    rmin = std::min(rmin, r); rmax = std::max(rmax, r);
+                }
+            }
+            const std::string name = std::string(method == tp::SurfaceMethod::dmc ? "dmc" : "lewiner") + " local " + std::to_string(local);
+            std::printf("local level %s: near-miss points %zu, sheet vertices %zu, sphere radius %.4f..%.4f, open %zu\n", name.c_str(),
+                        st.near_miss_points, sheet, static_cast<double>(rmin), static_cast<double>(rmax), tp::count_open_edges(m));
+            if (local == 0.f) Expect(sheet == 0, name + ": near-miss sheet absent at level 0");
+            else {
+                Expect(sheet > 100, name + ": near-miss sheet appears with the local level");
+                Expect(st.near_miss_points > 0, name + ": near-miss points found");
+            }
+            Expect(rmin > 0.29f && rmax < 0.31f, name + ": sphere away from the sheet keeps its radius");
+            Expect(tp::count_open_edges(m) == 0, name + ": closed");
+        }
+    }
+}
+
+// Enclosed parts: a shell (outer surface r 0.6, cavity r 0.35), a ball inside the cavity, a small void
+// bubble inside the shell material and a ball outside. After remove_inner_parts only the outer
+// surface and the outside ball are left (cavity shell, inner ball and bubble removed).
+void InnerPartsTest() {
+    const std::size_t n = 97;
+    auto field = [](float x, float y, float z) {
+        const float r = std::sqrt(x * x + y * y + z * z);
+        const float shell = std::max(r - 0.6f, 0.35f - r);
+        const float bubble = 0.05f - std::sqrt(x * x + (y - 0.47f) * (y - 0.47f) + z * z);  // void: outside of it is material
+        const float inner = r - 0.15f;
+        const float outside = std::sqrt((x - 0.8f) * (x - 0.8f) + y * y + z * z) - 0.12f;
+        return std::min({std::max(shell, bubble), inner, outside});
+    };
+    const auto v = Sample(n, 1.f, field);
+    tp::MarchingCubesOptions mo;
+    mo.inside_positive = false;
+    mo.method = tp::MarchingCubesMethod::lewiner;
+    tp::Mesh m = tp::marching_cubes(Grid(v, n, 1.f), mo);
+    const std::size_t before = tp::component_sizes(m).size();
+    const tp::InnerPartsStats st = tp::remove_inner_parts(&m);
+    const auto parts = tp::component_sizes(m);
+    std::printf("inner parts: %zu parts before, %zu removed (%.2f %% of the area), %zu left\n", before, st.removed_parts,
+                100.0 * st.removed_area_share, parts.size());
+    Expect(before == 5, "inner parts: 5 parts before (" + std::to_string(before) + ")");
+    Expect(st.removed_parts == 3 && parts.size() == 2, "inner parts: cavity shell, inner ball and bubble removed");
+    Expect(tp::count_open_edges(m) == 0, "inner parts: rest closed");
+    float bmin[3], bmax[3];
+    tp::bounding_box(m, bmin, bmax);
+    Expect(bmax[0] > 0.9f, "inner parts: outside ball kept");
+    // Nothing enclosed: nothing removed.
+    tp::Mesh two = tp::marching_cubes(Grid(Sample(n, 1.f, [](float x, float y, float z) {
+        return std::min(std::sqrt(x * x + y * y + z * z) - 0.4f, std::sqrt((x - 0.75f) * (x - 0.75f) + y * y + z * z) - 0.15f);
+    }), n, 1.f), mo);
+    Expect(tp::remove_inner_parts(&two).removed_parts == 0, "inner parts: separate balls stay");
 }
 
 void FlashGridTest() {
@@ -531,6 +687,9 @@ int main() {
     DmcNanTest();
     for (int factor : {2, 3, 4}) BlockwiseMatchesDenseTest(factor);
     BlockSeamConsistencyTest();
+    IsoLevelTest();
+    LocalIsoTest();
+    InnerPartsTest();
     FlashGridTest();
     ThinSheetStudy();
     if (failures) {
