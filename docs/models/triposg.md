@@ -86,6 +86,23 @@ decimation); the decoder sees about 2-3 times the queries of 512. `1536` and `20
 same step with 3 or 4 fine cells per 512 cell (1534 / 2045 points per axis): about 2.3 / 4 times
 the queries and faces of 1024 (all band cells of the 512 grid are refined at the finer factor).
 
+**Local level (default at 1024 and above).** Some thin shells never reach the surface at all: at
+a rolled trouser hem the decoder field lies as a flat layer just above 0 (median gradient about
+0.11 logit per 512 cell, normal surfaces rise by 0.4-0.8), so no lattice spacing closes the gap.
+A global level of +0.45 (`GUFO_TRIPOSG_ISO=0.45`) closes it but turns hair into tufts and thickens
+fingers. Instead, from resolution 1024 on, the 512 grid is searched for small flat plateaus: points
+with `0 < v <= 0.45` and a gradient below 0.3 per coarse cell, 26-connected parts of at most 50 000
+coarse points. Around these parts the level is raised smoothly up to +0.45 (full within two coarse
+cells, fading over one more), elsewhere it stays 0. On field dumps of a chibi figure this closes
+99 % of the hem cells that the global +0.45 closes (armpit 88 % of 89 %) with 35-48 % of its volume
+change; the hair (one large plateau) changes 3 %, the hands 16 %. The original has no such step
+(it extracts at level 0); this is a deliberate difference. The worker log shows `iso_local=…
+plateau_points=… plateau_parts=… plateau_too_large=…`. Worker environment:
+`GUFO_TRIPOSG_ISO_LOCAL=<raise>` (default 0.45, `0` turns it off; alias `GUFO_TRIPOSG_ISO_LOKAL`),
+`GUFO_TRIPOSG_ISO_LOCAL_GRAD=<g>` (gradient limit per coarse cell, default 0.3),
+`GUFO_TRIPOSG_ISO_LOCAL_MAX=<n>` (largest plateau part in coarse points, default 50000). At 256
+and 512 nothing changes.
+
 **Dual marching cubes and the flash path.** The original's default (`use_flash_decoder=True`) is
 `flash_extract_geometry`: 64 -> 127 -> 253 -> 505 points per axis, each level querying only the
 points near the previous surface, the rest left NaN, then dual marching cubes (diso `DiffDMC`).
