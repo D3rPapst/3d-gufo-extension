@@ -47,6 +47,8 @@ public:
     // 1024 / 1536 / 2048: band 256 -> 512, then a blockwise band level with factor 2 / 3 / 4
     // (pipeline.cpp, sdf_refine.hpp).
     std::vector<int> resolutions() const override { return {256, 512, 1024, 1536, 2048}; }
+    // 2.2.32 (22.12.2026): 1024 by default; 512 leaves holes at thin cloth (hems, cuffs).
+    int default_resolution() const override { return 1024; }
 
 private:
     std::unique_ptr<Pipeline> pipeline_;

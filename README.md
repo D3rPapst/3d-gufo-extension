@@ -60,7 +60,7 @@ gufo serve object-generation --model <models>\Direct3D-V3-1.1 --max-request-byte
 | `seed`, `steps` | all | sampler seed (default 42) and steps (TripoSG and Hunyuan3D 50, TRELLIS.2 12, Hi3D 25, Direct3D-V3 15 per stage; at most 200) |
 | `guidance` | triposg, hunyuan3d, hunyuan3d-2mv, direct3d-v3 | CFG scale (default 7 / 5 / 5 / 4, 0..30); hunyuan3d-2mv-turbo: the guidance input of the distilled DiT (default 5, no CFG) |
 | `response_format` | all | `glb` (default) or `stl` (the print step's binary STL, millimetres, Z up) |
-| `gufo.resolution` | all | TripoSG 256 / 512, Hunyuan3D 256 / 384 / 512, TRELLIS.2 512 / 1024 / 1536, Hi3D and Direct3D-V3 512 / 1024 / 1536 |
+| `gufo.resolution` | all | TripoSG 256 / 512 / 1024 (default) / 1536 / 2048, Hunyuan3D 256 / 384 / 512, TRELLIS.2 512 / 1024 / 1536, Hi3D and Direct3D-V3 512 / 1024 / 1536 |
 | `gufo.max_faces` | all | decimate to at most this many faces (default 200 000, Direct3D-V3 4 000 000; 0 keeps all) |
 | `gufo.max_tokens` | direct3d-v3 | most 8^3 SDF patches per stage (1..180 000, default 180 000) |
 | `gufo.view_2` .. `gufo.view_4` | trellis2, hunyuan3d-2mv | further views of the same object (base64 or data URL); for hunyuan3d-2mv they mean left, back, right |

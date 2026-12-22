@@ -204,7 +204,7 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
   c.formats = {"glb", "stl"};
   auto& o = c.request_options;
   const char* resolution_help =
-      model == Model::kTriposg    ? "Marching-cubes grid: 256 or 512 (default)"
+      model == Model::kTriposg    ? "Marching-cubes grid: 256, 512, 1024 (default), 1536 or 2048"
       : model == Model::kHunyuan3d || model == Model::kHunyuan3dMv ? "Decoding grid: 256, 384 or 512 (default)"
       : model == Model::kHi3d      ? "Refinement ladder: 512, 1024 (default) or 1536"
       : model == Model::kDirect3dV3 ? "Last stage of the cascade: 512, 1024 (default) or 1536 (when shape_transformers_1536 is installed)"
