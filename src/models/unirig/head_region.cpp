@@ -187,6 +187,61 @@ int find_head(const Skeleton& sk) {
     return best;
 }
 
+HeadJointCheck check_head_joint(const Skeleton& sk, const std::vector<Vec3>& verts) {
+    HeadJointCheck c;
+    const int J = static_cast<int>(sk.joints.size());
+    for (int j = 0; j < J; ++j)
+        if (sk.names[j] == "J_Bip_C_Head") c.head = j;
+    if (c.head < 0 || verts.empty()) {
+        c.head = -1;
+        return c;
+    }
+    const int neck = sk.parents[c.head];
+    if (neck < 0 || neck >= J) {
+        c.head = -1;
+        return c;
+    }
+    double crown = verts[0][kUp];
+    for (const Vec3& v : verts) crown = std::max(crown, double(v[kUp]));
+    const double zh = sk.joints[c.head][kUp], zn = sk.joints[neck][kUp];
+    if (!(zh > zn) || !(crown > zn)) {
+        c.plausible = false;
+        c.position = zh > zn ? 1.0 : 0.0;
+        c.warning = "head joint implausible: it does not lie above the neck joint and below the top of the mesh";
+        return c;
+    }
+    c.position = (zh - zn) / (crown - zn);
+    if (c.position > kHeadJointMaxPosition) {
+        c.plausible = false;
+        c.warning = "head joint implausibly high: " + std::to_string(static_cast<int>(c.position * 100 + 0.5)) +
+                    " % of the way from the neck joint to the crown (expected below " +
+                    std::to_string(static_cast<int>(kHeadJointMaxPosition * 100 + 0.5)) +
+                    " %); the head would turn about a point inside the skull. gufo.fix_head_joint moves it down";
+    }
+    return c;
+}
+
+bool fix_head_joint(Skeleton* sk, const std::vector<Vec3>& verts, HeadJointCheck* check) {
+    if (check == nullptr || check->head < 0 || check->plausible || check->fixed) return false;
+    const int head = check->head, neck = sk->parents[head];
+    if (!(check->position > kHeadJointMaxPosition) || !(check->position <= 1e6) || neck < 0) return false;
+    if (!(sk->joints[head][kUp] > sk->joints[neck][kUp])) return false;
+    (void)verts;
+    const double s = kHeadJointFixPosition / check->position;   // along neck -> head
+    const std::array<float, 3> old = sk->joints[head];
+    for (int a = 0; a < 3; ++a)
+        sk->joints[head][a] = static_cast<float>(sk->joints[neck][a] + s * (double(old[a]) - sk->joints[neck][a]));
+    if (sk->tails.size() == sk->joints.size()) {
+        sk->tails[neck] = sk->joints[head];
+        sk->tails[head] = old;
+    }
+    check->fixed = true;
+    check->warning = "head joint was implausibly high (" + std::to_string(static_cast<int>(check->position * 100 + 0.5)) +
+                     " % of the way from the neck joint to the crown) and was moved down to " +
+                     std::to_string(static_cast<int>(kHeadJointFixPosition * 100 + 0.5)) + " % (gufo.fix_head_joint)";
+    return true;
+}
+
 double border_length(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<char>& mark) {
     if (mark.size() != verts.size()) return 0;
     return border_length(build_graph(verts, faces), mark);

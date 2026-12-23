@@ -50,6 +50,11 @@ public:
             if (rigid_head_mode_valid(env)) o.rigid_head_mode = env;
             else mode_note = "GUFO_UNIRIG_RIGID_HEAD_MODE is neither \"height\" nor \"connected\", using \"" + o.rigid_head_mode + "\"";
         }
+        if (r.rig_fix_head_joint >= 0) {
+            o.fix_head_joint = r.rig_fix_head_joint != 0;
+        } else if (const char* env = std::getenv("GUFO_UNIRIG_FIX_HEAD_JOINT"); env != nullptr) {
+            o.fix_head_joint = std::string(env) == "1" || std::string(env) == "true";
+        }
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
@@ -93,6 +98,13 @@ public:
                           json_string(g.rigid_head.requested).c_str(), g.rigid_head.head, g.rigid_head.stats.head_vertices,
                           g.rigid_head.stats.transition_vertices, g.rigid_head.stats.cut_length, g.rigid_head.stats.face_cut);
             head += hb;
+        }
+        // head joint check: position between neck joint and crown, plausible, moved
+        if (g.head_joint.head >= 0) {
+            char jb[160];
+            std::snprintf(jb, sizeof jb, ",\"head_joint\":{\"index\":%d,\"position\":%.3f,\"plausible\":%s,\"fixed\":%s}", g.head_joint.head,
+                          g.head_joint.position, g.head_joint.plausible ? "true" : "false", g.head_joint.fixed ? "true" : "false");
+            head += jb;
         }
         out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +
                           (o.rigid_head ? "true" : "false") + head + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +

@@ -64,6 +64,9 @@ struct ObjektRequest {
     // UniRig: region of the rigid head, "height" or "connected"; "" = environment GUFO_UNIRIG_RIGID_HEAD_MODE,
     // else the default of the class (unirig::default_rigid_head_mode).
     std::string rig_rigid_head_mode;
+    // UniRig: move an implausibly high head joint down (unirig::fix_head_joint): 1 on, 0 off, -1 = environment
+    // GUFO_UNIRIG_FIX_HEAD_JOINT, else off.
+    int rig_fix_head_joint = -1;
     // UniRig: grammar of a complete humanoid (22 body + 30 hand joints); only with a class that has a parts table.
     bool rig_full_hands = false;
     // Hunyuan3D Paint (texture an existing mesh): views of the multiview diffusion (6..9), view size

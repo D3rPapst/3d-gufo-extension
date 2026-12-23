@@ -28,6 +28,9 @@ struct RigOptions {
     // How the region is found: "height" (above the head joint) or "connected" (what hangs together with the
     // skull, see head_region.hpp); "connected" falls back to "height" when there is no clean cut.
     std::string rigid_head_mode = "height";
+    // An implausibly high head joint (check_head_joint, vroid names) is moved down before the skin step. The check
+    // itself always runs and warns.
+    bool fix_head_joint = false;
     // Complete humanoid (22 body + 30 hand joints, fixed tree) enforced by the grammar; needs a class with a parts
     // table (vroid). See Grammar::enable_full_hands().
     bool full_hands = false;
@@ -45,6 +48,7 @@ struct RigResult {
            seconds_reskin = 0, seconds_export = 0;
     std::vector<std::string> warnings;
     RigidHeadReport rigid_head;      // used == "" when the option was off
+    HeadJointCheck head_joint;       // head == -1: not checked (no vroid head joint)
 };
 
 bool rig_glb(SkeletonNet& skel, SkinNet& skin, std::span<const std::uint8_t> glb, const RigOptions& o, RigResult* out,

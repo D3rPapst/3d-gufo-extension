@@ -70,6 +70,12 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     }
     out->seconds_tokens = since(t0);
     out->warnings.insert(out->warnings.end(), out->skeleton.warnings.begin(), out->skeleton.warnings.end());
+    // head joint against the mesh (same normalised frame); moved down on request, before the skin step sees it
+    out->head_joint = check_head_joint(out->skeleton, m.vertices);
+    if (!out->head_joint.plausible) {
+        if (o.fix_head_joint) fix_head_joint(&out->skeleton, m.vertices, &out->head_joint);
+        out->warnings.push_back(out->head_joint.warning);
+    }
     const Skeleton& sk = out->skeleton;
     const int J = static_cast<int>(sk.joints.size());
     if (cancelled()) return false;

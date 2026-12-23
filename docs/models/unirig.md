@@ -28,6 +28,9 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 - `gufo.rigid_head_mode` (`height` | `connected`, default `height`; without the option the environment variable
   `GUFO_UNIRIG_RIGID_HEAD_MODE` of the worker decides): how the head region is found, see "Rigid head" below. Any
   other value is rejected with 400 on `gufo.rigid_head_mode`.
+- `gufo.fix_head_joint` (boolean, default `false`; without the option the environment variable
+  `GUFO_UNIRIG_FIX_HEAD_JOINT=1` of the worker decides): moves a head joint that the skeleton network put implausibly
+  high down to the base of the skull, see "Head joint check" below. The check itself always runs and warns.
 - `gufo.full_hands` (boolean, default `false`): only with `skeleton_class` `vroid`; any other class is rejected with
   400 on `gufo.full_hands`. The grammar then enforces the complete humanoid, see "Complete hands" below.
 
@@ -82,6 +85,37 @@ neighbouring finger or in the palm. Only a GPU run on the figure shows whether t
 The decoder sees a mask it was not sampled with in the original pipeline, so results with the option differ from
 runs without it for the same seed even on figures that already gave 52 bones. Without the option the decoding is
 unchanged.
+
+## Head joint check (`gufo.fix_head_joint`)
+
+An addition to the original (deliberate difference), for skeletons with `vroid` names. On some figures the skeleton
+network writes `J_Bip_C_Head` near the crown instead of at the base of the skull, while the neck joint sits where it
+always does. Seen on large-headed figures with a full beard, with `full_hands`, the same for every seed. The head
+then turns about a point inside the skull, almost no vertex lies above the head joint, and the skin network puts the
+face on the neck bone. On figures with a sound skeleton the plain `vroid` run and the `full_hands` run give the same
+body joints, and the names follow the fixed table of the class, so this is not a shift in the names; whether the
+network writes the joint there by itself or only under the `full_hands` mask needs a GPU run on such a figure
+(the token sequence with and without the option).
+
+The pipeline measures `position = (head joint - neck joint) / (highest vertex of the mesh - neck joint)` along the
+up axis, right after the skeleton is decoded. Sound skeletons: 0.08 to 0.17 (four figures, plain `vroid` and `full_hands`; five
+more measured by height shares). Faulty ones: 0.41 to 0.86 (four figures). Above **0.3** the head joint counts as
+implausible: `rig.warnings` and the worker log get `head joint implausibly high: N % of the way from the neck joint
+to the crown (expected below 30 %) ...`. For a figure whose head is the top of the mesh that is a head joint above
+about 72 % of the figure height with the neck joint at 60 %. A head joint that is not above the neck joint is
+reported too.
+
+With `gufo.fix_head_joint` the joint is moved down the line neck joint -> head joint to position 0.1 before the
+voxel prior and the skin network run, so the weights are predicted for the corrected skeleton; the warning then
+reads `head joint was implausibly high (N % ...) and was moved down to 10 % (gufo.fix_head_joint)`. Spring bones
+that hang on the head joint keep their own positions. Default off: the fix has not been checked on the GPU yet.
+
+Telemetry `rig.head_joint` = `{"index", "position", "plausible", "fixed"}` (absent without a `vroid` head joint).
+
+Without the fix the rigid head cannot repair such a skeleton: `height` finds almost nothing above the joint, and
+`connected` may still find the head (the skull seed is then only a cap, a beard follows partly), but the head turns
+about the joint at the crown. A raised hand above the head makes the highest vertex too high and the position too
+small; the check then stays silent.
 
 ## Rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`)
 
@@ -173,7 +207,7 @@ Limits of `connected`:
 Deliberate differences to the original pipeline: no `fast_simplification` to 50 000 faces (samples
 come from the full mesh), voxelisation by a rasteriser instead of pyrender, FP32 instead of the
 bf16 autocast, own random numbers, PTv3 orders fixed (the original shuffles them with `randperm`),
-stable sort of the serialisation codes, optional rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`, above), optional grammar of the
+stable sort of the serialisation codes, head joint check with an optional fix (`gufo.fix_head_joint`, above), optional rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`, above), optional grammar of the
 complete humanoid (`gufo.full_hands`, above).
 
 ## Checks (gfx1151, Lars 99 824 vertices, `unirig_gpu_test parity`)
@@ -199,5 +233,5 @@ Tests: `gufo3d_unirig_cpu_test` (serialisation codes against pointcept, grammar 
 voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_head_region_test` (rigid head on synthetic figures: a beard lobe
 below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, a groove
 across the face, a chest joint above the end of the beard, wrong torso weights in the beard, loose parts, the
-fallback without a clean cut or with a cut through the head; with `<dump> <out>` it writes the head share for a mesh from a file),
+fallback without a clean cut or with a cut through the head, the head joint check and its fix; with `<dump> <out>` it writes the head share for a mesh from a file),
 `gufo3d_unirig_gpu_test parity|rig`.

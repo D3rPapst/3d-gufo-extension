@@ -497,6 +497,64 @@ int main(int argc, char** argv) {
         Expect(same, "apply_head_share: rows without head or without other weights");
     }
 
+    // ---- head joint plausibility: position between neck joint and crown (the figures reach from -1 to 1)
+    {
+        const Figure m = MakeFigure(Shape::kBeard);
+        auto position = [&](float neck, float hd) {
+            const u::Skeleton sk = MakeSkeleton({-0.8f, -0.5f, -0.2f, 0.0f, neck, hd});
+            return u::check_head_joint(sk, m.v);
+        };
+        const u::HeadJointCheck good = position(0.3f, 0.4f);
+        Expect(good.head == head && good.plausible && !good.fixed && good.warning.empty() && std::fabs(good.position - 0.1 / 0.7) < 1e-4,
+               "head joint at 14 % between neck joint and crown is plausible");
+        // heights measured on real figures, as shares of the figure height: sound 72 / 67 %, faulty 78 / 63 % and 95 / 66 %
+        Expect(position(0.34f, 0.44f).plausible, "head 72 %, neck 67 % of the height: plausible");
+        const u::HeadJointCheck mid = position(0.26f, 0.56f), crown = position(0.32f, 0.90f);
+        Expect(!mid.plausible && std::fabs(mid.position - 0.3 / 0.74) < 1e-4 && mid.warning.find("head joint implausibly high: 41 %") == 0,
+               "head 78 %, neck 63 % of the height: implausible (" + mid.warning + ")");
+        Expect(!crown.plausible && crown.position > 0.8 && crown.warning.find("gufo.fix_head_joint") != std::string::npos,
+               "head 95 %, neck 66 % of the height: implausible");
+
+        // the fix: down the line neck -> head to 10 %, the old position becomes the tail of the head bone
+        u::Skeleton sk = MakeSkeleton({-0.8f, -0.5f, -0.2f, 0.0f, 0.2f, 0.95f});
+        sk.joints[head][0] = 0.1f;   // the head joint leans sideways: the fix stays on the line
+        u::HeadJointCheck c = u::check_head_joint(sk, m.v);
+        Expect(!c.plausible && std::fabs(c.position - 0.75 / 0.8) < 1e-4, "crown-level head joint is implausible");
+        const auto old = sk.joints[head];
+        Expect(u::fix_head_joint(&sk, m.v, &c) && c.fixed && !c.plausible && c.warning.find("head joint was implausibly high (94 %") == 0,
+               "fix reports what it did (" + c.warning + ")");
+        Expect(std::fabs(sk.joints[head][2] - 0.28f) < 1e-4f && std::fabs(sk.joints[head][0] - 0.1f * 0.08f / 0.75f) < 1e-4f &&
+                   sk.tails[head] == old && sk.tails[4] == sk.joints[head],
+               "fix: head joint at 10 % on the line from the neck joint, tails follow");
+        Expect(!u::fix_head_joint(&sk, m.v, &c), "fix runs once");
+        const u::HeadJointCheck again = u::check_head_joint(sk, m.v);
+        Expect(again.plausible && std::fabs(again.position - 0.1) < 1e-4, "after the fix the head joint is plausible");
+        u::HeadJointCheck fine = good;
+        u::Skeleton sk_good = MakeSkeleton({-0.8f, -0.5f, -0.2f, 0.0f, 0.3f, 0.4f});
+        Expect(!u::fix_head_joint(&sk_good, m.v, &fine) && sk_good.joints[head][2] == 0.4f, "a plausible head joint is not moved");
+
+        // rigid head on the fixed skeleton: the lobe follows the head again
+        sk.joints[head][0] = 0;
+        const std::vector<float> jzf = {-0.8f, -0.5f, -0.2f, 0.0f, 0.2f, 0.28f};
+        std::vector<float> rs = MakeWeights(m, jzf, true);
+        std::vector<float> share;
+        std::string why;
+        const bool ok = u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, nullptr, &why);
+        float lobe_min = 1;
+        if (ok)
+            for (std::size_t i = 0; i < m.v.size(); ++i)
+                if (InLobe(m.v[i])) lobe_min = std::min(lobe_min, share[i]);
+        Expect(ok && lobe_min >= 0.85f, "fixed head joint: the lobe follows the head (" + why + ", smallest share " + std::to_string(lobe_min) + ")");
+
+        // not checked: no vroid head joint; implausible without a fix: head joint below the neck joint
+        const u::Skeleton plain = MakeSkeleton({-2.0f, 0.2f, 0.95f}, false);
+        Expect(u::check_head_joint(plain, m.v).head == -1 && u::check_head_joint(plain, m.v).plausible, "no vroid names: not checked");
+        u::Skeleton below = MakeSkeleton({-0.8f, -0.5f, -0.2f, 0.0f, 0.4f, 0.3f});
+        u::HeadJointCheck cb = u::check_head_joint(below, m.v);
+        Expect(!cb.plausible && !u::fix_head_joint(&below, m.v, &cb) && below.joints[head][2] == 0.3f, "head joint below the neck joint: warned, not moved");
+        Expect(u::check_head_joint(MakeSkeleton(jz), {}).head == -1, "empty mesh: not checked");
+    }
+
     // ---- option names
     Expect(u::rigid_head_mode_valid("height") && u::rigid_head_mode_valid("connected"), "mode names");
     Expect(!u::rigid_head_mode_valid("") && !u::rigid_head_mode_valid("Connected") && !u::rigid_head_mode_valid("auto"), "wrong mode names");

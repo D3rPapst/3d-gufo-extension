@@ -24,6 +24,25 @@ namespace gufo::unirig {
 // which is above every other joint. -1 when nothing fits (e.g. a non-humanoid object).
 int find_head(const Skeleton& sk);
 
+// Plausibility of the head joint of a skeleton with vroid names against the mesh (same frame, Z up). The skeleton
+// network sometimes puts J_Bip_C_Head near the crown instead of at the base of the skull (seen on bearded,
+// large-headed figures); the head then turns about a point inside the skull and almost nothing lies above the joint.
+// position = (head joint - neck joint) / (highest vertex - neck joint) along the up axis: 0.08 to 0.17 on figures
+// with a sound skeleton, 0.41 to 0.86 on the faulty ones.
+struct HeadJointCheck {
+    int head = -1;            // -1: no head joint with a vroid name, nothing checked
+    double position = 0;
+    bool plausible = true;
+    bool fixed = false;
+    std::string warning;      // empty when plausible
+};
+inline constexpr double kHeadJointMaxPosition = 0.3;   // above this the head joint is implausible
+inline constexpr double kHeadJointFixPosition = 0.1;   // where fix_head_joint puts it
+HeadJointCheck check_head_joint(const Skeleton& sk, const std::vector<Vec3>& verts);
+// Moves an implausible head joint down the line neck joint -> head joint to kHeadJointFixPosition and updates the
+// check (fixed, warning). The old position becomes the tail of the head bone. false when nothing was changed.
+bool fix_head_joint(Skeleton* sk, const std::vector<Vec3>& verts, HeadJointCheck* check);
+
 struct HeadRegionOptions {
     double crease_scale = 0.01;    // concavity (in mean edge lengths) at which the conductance of an edge falls to 1/e
     double crease_floor = 0.002;   // smallest conductance factor of an edge
