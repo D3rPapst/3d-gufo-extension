@@ -80,9 +80,13 @@ void rasterize(const std::vector<float>& V, const std::int32_t* F, int nf, int w
             const float y_min = std::min(vt0[1], std::min(vt1[1], vt2[1]));
             const float y_max = std::max(vt0[1], std::max(vt1[1], vt2[1]));
             if (y_max + 1 < y0 || y_min >= y1) continue;
-            for (int px = int(x_min); px < x_max + 1; ++px) {
+            // start at 0 and stop at the edge (pixels outside were skipped anyway): no float -> int
+            // conversion of a coordinate far outside the image, no long empty loop
+            const int px0 = x_min > 0 ? (x_min < float(width) ? int(x_min) : width) : 0;
+            const int py0 = y_min > 0 ? (y_min < float(height) ? int(y_min) : height) : 0;
+            for (int px = px0; px < width && px < x_max + 1; ++px) {
                 if (px < 0 || px >= width) continue;
-                for (int py = int(y_min); py < y_max + 1; ++py) {
+                for (int py = py0; py < height && py < y_max + 1; ++py) {
                     if (py < 0 || py >= height || py < y0 || py >= y1) continue;
                     const float vt[2] = {float(px + 0.5), float(py + 0.5)};
                     float b[3];

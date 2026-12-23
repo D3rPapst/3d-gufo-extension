@@ -25,6 +25,12 @@ namespace {
 struct P3 {
     float x, y, z;
 };
+// floor(v) limited to [lo, hi] before the float -> int conversion; NaN gives lo.
+inline int floor_between(float v, int lo, int hi) {
+    if (!(v >= static_cast<float>(lo))) return lo;
+    if (v >= static_cast<float>(hi)) return hi;
+    return static_cast<int>(std::floor(v));
+}
 P3 sub(const P3& a, const P3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 P3 cross(const P3& a, const P3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 float dot(const P3& a, const P3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -123,8 +129,9 @@ std::vector<PatchCoord> voxelize_patches(const Mesh& mesh, int resolution, int p
                                      std::max({t[0].z, t[1].z, t[2].z})};
                 int lo[3], hi[3];
                 for (int a = 0; a < 3; ++a) {
-                    lo[a] = std::max(0, static_cast<int>(std::floor((mn[a] + 0.5f) * static_cast<float>(D - 1))) - 1);
-                    hi[a] = std::min(D - 1, static_cast<int>(std::floor((mx[a] + 0.5f) * static_cast<float>(D - 1))) + 1);
+                    // limited before the conversion: coordinates far outside the grid select no cell
+                    lo[a] = std::max(0, floor_between((mn[a] + 0.5f) * static_cast<float>(D - 1), -1, D + 1) - 1);
+                    hi[a] = std::min(D - 1, floor_between((mx[a] + 0.5f) * static_cast<float>(D - 1), -2, D) + 1);
                 }
                 for (int i = lo[0]; i <= hi[0]; ++i)
                     for (int j = lo[1]; j <= hi[1]; ++j)
