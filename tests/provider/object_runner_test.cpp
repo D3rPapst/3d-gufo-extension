@@ -192,9 +192,11 @@ void TestValidation() {
   r = Request(); r.options.emplace("print_ready", true); r.options.emplace("print_eye_ratio", 0.2);
   Expect(Invalid(*tripo, r) == "gufo.print_eye_ratio", "eye ratio < 0.5");
 
-  r = Request(); r.options.emplace("image_size", std::int64_t{336});
-  Expect(Invalid(*tripo, r) == "gufo.image_size", "image_size 336 not offered");
-  for (std::int64_t size : {224, 448, 518}) {
+  for (std::int64_t size : {0, 14, 210, 225, 256, 512, 532, -224}) {
+    r = Request(); r.options.emplace("image_size", size);
+    Expect(Invalid(*tripo, r) == "gufo.image_size", "image_size " + std::to_string(size) + " not offered");
+  }
+  for (std::int64_t size : {224, 238, 252, 280, 308, 336, 392, 448, 504, 518}) {
     r = Request(); r.options.emplace("image_size", size);
     Expect(Invalid(*tripo, r) == "<accepted>", "image_size " + std::to_string(size));
   }

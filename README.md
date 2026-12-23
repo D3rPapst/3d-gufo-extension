@@ -91,7 +91,7 @@ gufo serve object-generation --model <models>\Direct3D-V3-1.1 --max-request-byte
 | `gufo.resolution` | all | TripoSG 256 / 512 / 1024 (default) / 1536 / 2048, Hunyuan3D 256 / 384 / 512, TRELLIS.2 512 / 1024 / 1536, Hi3D and Direct3D-V3 512 / 1024 / 1536 |
 | `gufo.max_faces` | all | decimate to at most this many faces (default 200 000, Direct3D-V3 4 000 000; 0 keeps all) |
 | `gufo.max_tokens` | direct3d-v3 | most 8^3 SDF patches per stage (1..180 000, default 180 000) |
-| `gufo.image_size`, `gufo.num_tokens` | triposg | experimental: DINOv2 input 224 (default) / 448 / 518 and latent tokens 2048 (default) / 4096; sizes the model was not trained with, see [triposg](docs/models/triposg.md#input-size-experimental) |
+| `gufo.image_size`, `gufo.num_tokens` | triposg | experimental: DINOv2 input 224 (default) or another multiple of 14 up to 518 (238 … 518) and latent tokens 2048 (default) / 4096; sizes the model was not trained with, see [triposg](docs/models/triposg.md#input-size-experimental) |
 | `gufo.view_2` .. `gufo.view_4` | trellis2, hunyuan3d-2mv | further views of the same object (base64 or data URL); for hunyuan3d-2mv they mean left, back, right |
 | `gufo.image_view` | hunyuan3d-2mv | which view `image` shows: `front` (default), `left`, `back`, `right` |
 | `gufo.view_front` / `view_left` / `view_back` / `view_right` | hunyuan3d-2mv | a further view from that side (1..4 views in all, each side once) |

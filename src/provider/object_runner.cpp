@@ -220,8 +220,8 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
     o.push_back(Option("max_faces", OptionType::kInteger, "Decimate the mesh to at most this many faces (default 200000, 0 = keep all)"));
   if (model == Model::kTriposg) {
     o.push_back(Option("image_size", OptionType::kInteger,
-                       "Experimental: size of the image the DINOv2 encoder sees, 224 (default, as the original), 448 or 518; "
-                       "the model was not trained with the larger sizes, results may be better or worse"));
+                       "Experimental: size of the image the DINOv2 encoder sees, 224 (default, as the original) or another multiple of 14 "
+                       "up to 518 (238, 252, ..., 518); the model was not trained with the larger sizes, results may be better or worse"));
     o.push_back(Option("num_tokens", OptionType::kInteger,
                        "Experimental: latent tokens, 2048 (default, as trained) or 4096 (about four times the sampling time)"));
   }
@@ -451,8 +451,8 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
   }
   if (model_ == Model::kTriposg) {
     if (const auto* v = Find<std::int64_t>(o, "image_size")) {
-      if (*v != 224 && *v != 448 && *v != 518)
-        return Fail("gufo.image_size", "gufo.image_size must be 224, 448 or 518", field, error);
+      if (*v < 224 || *v > 518 || *v % 14 != 0)
+        return Fail("gufo.image_size", "gufo.image_size must be a multiple of 14 between 224 and 518", field, error);
       r.image_size = static_cast<int>(*v);
     }
     if (const auto* v = Find<std::int64_t>(o, "num_tokens")) {
