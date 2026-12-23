@@ -11,6 +11,13 @@
 namespace gufo::hi3d {
 namespace {
 
+// floor(v) limited to [lo, hi] before the float -> int conversion; NaN gives lo.
+inline int floor_between(float v, int lo, int hi) {
+    if (!(v >= static_cast<float>(lo))) return lo;
+    if (v >= static_cast<float>(hi)) return hi;
+    return static_cast<int>(std::floor(v));
+}
+
 inline bool axis_overlaps(float v0x, float v0y, float v0z, float v1x, float v1y, float v1z, float v2x, float v2y,
                           float v2z, float ax, float ay, float az) {
     const float p0 = v0x * ax + v0y * ay + v0z * az;
@@ -85,8 +92,10 @@ std::vector<Coord> voxelize_surface(const trellis2::Mesh& mesh, int resolution) 
             const float* c = nv.data() + static_cast<std::size_t>(t[2]) * 3;
             int lo[3], hi[3];
             for (int d = 0; d < 3; ++d) {
-                lo[d] = std::max(static_cast<int>(std::floor(std::min(std::min(a[d], b[d]), c[d]))), 0);
-                hi[d] = std::min(static_cast<int>(std::floor(std::max(std::max(a[d], b[d]), c[d]))), resolution - 1);
+                // clamped before the conversion: the mesh comes from a request, a degenerate one (no
+                // extent) gives non-finite coordinates here, and those then select no voxel
+                lo[d] = floor_between(std::min(std::min(a[d], b[d]), c[d]), 0, resolution);
+                hi[d] = floor_between(std::max(std::max(a[d], b[d]), c[d]), -1, resolution - 1);
             }
             for (int z = lo[2]; z <= hi[2]; ++z)
                 for (int y = lo[1]; y <= hi[1]; ++y)
