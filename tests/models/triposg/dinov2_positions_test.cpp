@@ -53,8 +53,16 @@ void CheckRef(const std::vector<float>& out, const Ref* refs, int count, const s
 }
 
 void SizesTest() {
-    Expect(tp::valid_image_size(224) && tp::valid_image_size(448) && tp::valid_image_size(518), "224, 448, 518 accepted");
-    for (int bad : {0, -224, 14, 223, 256, 336, 512, 532, 1036}) Expect(!tp::valid_image_size(bad), "size " + std::to_string(bad) + " rejected");
+    // Every multiple of the patch size from 224 to 518 (22 sizes), nothing else.
+    int accepted = 0;
+    for (int size = -28; size <= 1100; ++size) {
+        const bool want = size >= 224 && size <= 518 && size % 14 == 0;
+        Expect(tp::valid_image_size(size) == want, "size " + std::to_string(size) + (want ? " accepted" : " rejected"));
+        accepted += tp::valid_image_size(size) ? 1 : 0;
+    }
+    Expect(accepted == 22, "22 sizes: 224, 238, ..., 518");
+    for (int good : {224, 238, 252, 280, 308, 336, 392, 448, 504, 518}) Expect(tp::valid_image_size(good), "size " + std::to_string(good) + " accepted");
+    for (int bad : {0, -224, 14, 210, 223, 225, 256, 512, 532, 1036}) Expect(!tp::valid_image_size(bad), "size " + std::to_string(bad) + " rejected");
 }
 
 void ReferenceTest() {
@@ -72,6 +80,18 @@ void ReferenceTest() {
                            {87, {5.5189352f, 5.43653011f, 4.23794556f, 3.67911124f}},
                            {131, {6.30299091f, 7.46849871f, 8.12880802f, 7.31656408f}},
                            {255, {14.1515427f, 12.9891291f, 12.3774042f, 13.2125463f}}};
+    const Ref scale20[] = {{0, {0.607253f, 1.0165838f, 0.12248449f, -0.76518744f}},
+                           {1, {1.0394418f, 0.64897406f, -0.47746426f, -0.68963844f}},
+                           {19, {1.2500839f, 1.1796288f, 0.081941284f, -0.434864f}},
+                           {133, {4.5744343f, 3.5200698f, 3.8854358f, 5.13527f}},
+                           {210, {7.328536f, 6.2314005f, 6.4610224f, 7.681004f}},
+                           {399, {13.915263f, 12.783494f, 12.681984f, 13.759444f}}};
+    const Ref scale24[] = {{0, {0.37048432f, 1.001727f, 0.27984977f, -0.7375956f}},
+                           {1, {0.82208794f, 0.850876f, -0.22975934f, -0.83668476f}},
+                           {23, {1.1419122f, 1.1956605f, 0.1316647f, -0.4913189f}},
+                           {155, {2.6876f, 3.1589632f, 4.395475f, 4.5856423f}},
+                           {300, {7.4781437f, 6.2783937f, 6.263314f, 7.454995f}},
+                           {575, {13.721972f, 12.7221775f, 12.939352f, 14.055335f}}};
     const Ref size32[] = {{0, {0.100141436f, 0.97217977f, 0.452658027f, -0.697323203f}},
                           {1, {0.52914089f, 0.975912333f, 0.0435772277f, -0.901991308f}},
                           {31, {1.06906557f, 1.2204231f, 0.142224073f, -0.585967481f}},
@@ -86,6 +106,11 @@ void ReferenceTest() {
     CheckRef(a, scale32, 6, "37 -> 32 (448 px), scale mode");
     CheckRef(b, scale16, 6, "37 -> 16 (224 px), scale mode");
     CheckRef(c, size32, 6, "37 -> 32, size mode");
+    const auto d = tp::dinov2_resample_positions(table, 37, 20, 4, true);
+    const auto e = tp::dinov2_resample_positions(table, 37, 24, 4, true);
+    Expect(d.size() == (20u * 20 + 1) * 4 && e.size() == (24u * 24 + 1) * 4, "output sizes, grids 20 and 24");
+    if (d.size() == (20u * 20 + 1) * 4) CheckRef(d, scale20, 6, "37 -> 20 (280 px), scale mode");
+    if (e.size() == (24u * 24 + 1) * 4) CheckRef(e, scale24, 6, "37 -> 24 (336 px), scale mode");
     for (const auto* t : {&a, &b, &c})
         for (int ch = 0; ch < 4; ++ch) Expect((*t)[static_cast<std::size_t>(ch)] == 100.f + static_cast<float>(ch), "CLS row kept");
 }
@@ -94,7 +119,7 @@ void PropertiesTest() {
     const int W = 3;
     // A constant table stays constant (the weights of each output add up to 1, also at the border).
     std::vector<float> flat(static_cast<std::size_t>(37 * 37 + 1) * W, 0.25f);
-    for (int n : {16, 32, 37, 40})
+    for (int n : {16, 17, 18, 20, 22, 24, 28, 32, 36, 37, 40})
         for (bool mode : {true, false}) {
             const auto out = tp::dinov2_resample_positions(flat, 37, n, W, mode);
             Expect(out.size() == static_cast<std::size_t>(n * n + 1) * W, "constant: size for grid " + std::to_string(n));
@@ -136,6 +161,11 @@ void ChoiceTest() {
     Expect(tp::dinov2_positions_for_grid(32, baked, 16, trained, 37, W, &out, &error) && out.size() == static_cast<std::size_t>(32 * 32 + 1) * W &&
                out == tp::dinov2_resample_positions(trained, 37, 32, W, true),
            "grid 32: resampled in scale mode");
+    // Every grid between the baked and the trained one comes from the trained table, like 448 px.
+    for (int grid = 17; grid <= 36; ++grid)
+        Expect(tp::dinov2_positions_for_grid(grid, baked, 16, trained, 37, W, &out, &error) &&
+                   out.size() == static_cast<std::size_t>(grid * grid + 1) * W && out == tp::dinov2_resample_positions(trained, 37, grid, W, true),
+               "grid " + std::to_string(grid) + ": resampled in scale mode");
     Expect(!tp::dinov2_positions_for_grid(32, baked, 16, {}, 37, W, &out, &error) && !error.empty(), "no trained table: error");
     error.clear();
     Expect(tp::dinov2_positions_for_grid(16, baked, 16, {}, 37, W, &out, &error) && error.empty(), "no trained table: 224 still works");

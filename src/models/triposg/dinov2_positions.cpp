@@ -22,7 +22,7 @@ void cubic_weights(double t, double w[4]) {
 
 }  // namespace
 
-bool valid_image_size(int size) { return size == 224 || size == 448 || size == 518; }
+bool valid_image_size(int size) { return size >= 224 && size <= 518 && size % 14 == 0; }
 
 std::vector<float> dinov2_resample_positions(const std::vector<float>& table, int n_in, int n_out, int width, bool scale_mode) {
     if (n_in < 1 || n_out < 1 || width < 1 ||

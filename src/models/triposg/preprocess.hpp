@@ -23,7 +23,8 @@ struct PreprocessOptions {
 };
 
 // Options for another DINOv2 input size (gufo.image_size): the same resize / crop ratio as the
-// original's 256 -> 224, e.g. 512 -> 448 and 592 -> 518. 224 gives the defaults.
+// original's 256 -> 224 (resize round(size * 256 / 224), centre crop size), e.g. 320 -> 280,
+// 512 -> 448 and 592 -> 518. 224 gives the defaults.
 PreprocessOptions preprocess_options_for(int image_size);
 
 struct Preprocessed {
