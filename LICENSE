@@ -1,3 +1,50 @@
+gufo3d (3d-gufo-extension): licences of the source code
+
+SPDX-License-Identifier: MIT AND Apache-2.0 AND BSD-3-Clause AND LicenseRef-Hi3D-Open-License-1.0
+
+The code in this repository is licensed under the MIT License printed at the end of this file,
+with the following exceptions. NOTICE lists every ported project with its copyright notice.
+
+1. src/models/hi3d/ is NOT under the MIT License.
+   The directory is a C++/HIP port of the inference code of Hi3D v1.0
+   (https://github.com/hi3d-official/Hi3Dv1.0). It is a derivative of the Hi3D Materials and is
+   licensed under the Hi3D Open License Agreement Version 1.0
+   (LicenseRef-Hi3D-Open-License-1.0); full text in licenses/hi3d.txt, Hi3D's notice in
+   licenses/hi3d-notice.txt. The agreement has conditions the MIT License does not have, among
+   them: the distribution conditions of its section 4, the "Powered by Hi3D 1.0" display for
+   commercial products and services (section 7), the duty to apply for a separate written
+   licence above 200,000 monthly active users or USD 1,000,000 of monthly revenue (section 5)
+   and its Acceptable Use Policy (section 6, Schedule 1). README.md summarises them.
+   The whole directory is treated this way, including the general HIP helpers in it that other
+   models of this repository use. Parts of it that come from other projects keep those
+   projects' licences (NOTICE): the FlexiCubes tables in flexicubes_tables.inc are
+   Apache-2.0, and the TRELLIS, Point Transformer V3 and O-CNN parts Hi3D builds on are MIT.
+
+2. Ports of code under the Apache License 2.0 keep that licence:
+   - src/models/trellis2/dinov3.hpp, dinov3_cpu.cpp, dinov3.hip and
+     src/models/direct3d_v3/dino.hpp, dino.hip: the DINOv3 image encoder, ported from
+     DINOv3ViTModel of Hugging Face Transformers (licenses/transformers.txt).
+   - the DINOv2 encoder (src/models/triposg/dinov2*, also used by Hi3D) follows Dinov2Model of
+     Hugging Face Transformers; DINOv2 itself is Apache-2.0 (licenses/dinov2.txt). The CLIP
+     vision tower Hi3D uses is inside src/models/hi3d (point 1); CLIP itself is MIT
+     (licenses/clip.txt).
+
+3. src/models/triposg/marching_cubes_lewiner.cpp and marching_cubes_lewiner_tables.inc are a
+   port of scikit-image's Lewiner marching cubes and keep its BSD-3-Clause licence
+   (licenses/scikit-image.txt).
+
+4. third_party/xatlas is vendored unchanged under its own MIT licence
+   (third_party/xatlas/LICENSE).
+
+Model weights are not part of this repository. Each set of weights has its own licence
+(README.md, "Models"); in particular the DINOv3 weights are under Meta's DINOv3 License
+(licenses/dinov3.txt) and the Hi3D weights under the Hi3D Open License Agreement.
+
+This repository contains no code derived from Tencent's Hunyuan3D sources. The Hunyuan3D ports
+live in the separate package gufo3d_hunyuan, which has its own licence.
+
+--------------------------------------------------------------------------------
+
 MIT License
 
 Copyright (c) 2026 gufo contributors

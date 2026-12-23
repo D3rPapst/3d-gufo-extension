@@ -18,10 +18,25 @@ Models and their code
   The sparse-structure decoder comes from TRELLIS (microsoft/TRELLIS,
   TRELLIS-image-large), Copyright (c) Microsoft Corporation, MIT.
   licenses/trellis.txt
-  Built with DINOv3: the DINOv3 ViT-L/16 image encoder (facebookresearch/dinov3)
-  is subject to the DINOv3 License. licenses/dinov3.txt
+  Built with DINOv3: the weights of the DINOv3 ViT-L/16 image encoder
+  (facebook/dinov3-vitl16-pretrain-lvd1689m, Meta) are subject to the DINOv3
+  License. licenses/dinov3.txt. They are not part of this repository.
+  The encoder code (src/models/trellis2/dinov3.hpp, dinov3_cpu.cpp, dinov3.hip)
+  is a C++/HIP reimplementation of DINOv3ViTModel of Hugging Face Transformers
+  (src/transformers/models/dinov3_vit/modeling_dinov3_vit.py, "Copyright 2025
+  Meta AI and The HuggingFace Inc. team", Apache License 2.0), the class
+  TRELLIS.2 itself calls. licenses/transformers.txt
 - Hi3D v1.0 (hi3d-official/Hi3Dv1.0, formerly SPARC3D), Hi3D Open License
   Agreement Version 1.0. licenses/hi3d.txt. "Powered by Hi3D 1.0".
+  src/models/hi3d/ is NOT under the MIT License (see LICENSE).
+  Notice required by section 8.2:
+  Hi3D is licensed under the Hi3D Open License Agreement Version 1.0. Copyright
+  © 2026 OCEANO HK HOLDING LIMITED. All rights not expressly granted are
+  reserved. The Hi3D trademarks are owned by OCEANO HK HOLDING LIMITED or its
+  applicable affiliate(s).
+  Modification notice (section 4): every file under src/models/hi3d/ and
+  tools/hi3d/ is a changed C++/HIP reimplementation of the sparc3d inference
+  code by the gufo3d authors, not a file of Hi3D; tests/models/hi3d/ tests it.
   Hi3D's own notice, author credits and third-party licence index are
   reproduced in licenses/hi3d-notice.txt, licenses/hi3d-authors.txt and
   licenses/hi3d-third-party.txt. The parts of Hi3D this port follows descend
@@ -44,51 +59,16 @@ Models and their code
   Copyright (c) 2026 Direct3D-V3 contributors, MIT. licenses/direct3d-v3.txt
   src/models/direct3d_v3/mc_table.inc is the classic marching-cubes table
   (data, the same rows as src/models/triposg/marching_cubes.cpp).
-  Built with DINOv3: the DINOv3 ViT-H+/16 image encoder
-  (facebook/dinov3-vith16plus-pretrain-lvd1689m) is subject to the DINOv3
-  License. licenses/dinov3.txt
+  Built with DINOv3: the weights of the DINOv3 ViT-H+/16 image encoder
+  (facebook/dinov3-vith16plus-pretrain-lvd1689m, Meta) are subject to the
+  DINOv3 License. licenses/dinov3.txt. They are not part of this repository.
+  The encoder code (src/models/direct3d_v3/dino.hpp, dino.hip) generalises the
+  TRELLIS.2 encoder port above and follows the same DINOv3ViTModel of Hugging
+  Face Transformers (Apache License 2.0), the class Direct3D-V3 itself calls.
+  licenses/transformers.txt
   tools/direct3d_v3/referenz/ (the PyTorch probe used for the parity checks)
   imports the original code from a separate clone and replaces only its CUDA
   extensions (flash-attn, voxelisation, hole filling) with plain PyTorch/Python.
-- Hunyuan3D-2.1 shape model (Tencent-Hunyuan/Hunyuan3D-2.1, hy3dshape),
-  Tencent Hunyuan 3D 2.1 Community License Agreement. licenses/hunyuan3d-2.1.txt
-  and Tencent's notice file licenses/hunyuan3d-2.1-notice.txt.
-  THE AGREEMENT DOES NOT APPLY IN THE EUROPEAN UNION, THE UNITED KINGDOM AND
-  SOUTH KOREA; its territory excludes them. Use is subject to the use
-  restrictions in sections 5(a) and 5(b) of the agreement and its Acceptable
-  Use Policy (Exhibit A).
-  Notice required by section 3(d):
-  Tencent Hunyuan 3D 2.1 is licensed under the Tencent Hunyuan 3D 2.1 Community
-  License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The
-  trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
-  Modification notice (section 3(b)): src/models/hunyuan3d/* and
-  tools/hunyuan3d/convert_to_gufo.py are a changed C++/HIP reimplementation of
-  hy3dshape by the gufo3d authors, not Tencent's files. The port runs on the
-  TripoSG classes of this repository (same layout); its image encoder is
-  DINOv2 (Apache-2.0, licenses/dinov2.txt).
-
-- Hunyuan3D-2mv multi-view shape model (Tencent/Hunyuan3D-2, hy3dgen; weights
-  tencent/Hunyuan3D-2mv), Tencent Hunyuan 3D 2.0 Community License Agreement.
-  licenses/hunyuan3d-2.0.txt and Tencent's notice file
-  licenses/hunyuan3d-2.0-notice.txt.
-  THE AGREEMENT DOES NOT APPLY IN THE EUROPEAN UNION, THE UNITED KINGDOM AND
-  SOUTH KOREA; its territory excludes them.
-  Notice required by section 3(d):
-  Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community
-  License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The
-  trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
-  Modification notice (section 3(b)): src/models/hunyuan3d_mv/* and
-  tools/hunyuan3d_mv/* are a changed C++/HIP reimplementation by the gufo3d
-  authors, not Tencent's files.
-- Hunyuan3D-2.1 Paint (Tencent-Hunyuan/Hunyuan3D-2.1, hy3dpaint; weights
-  tencent/Hunyuan3D-2.1 hunyuan3d-paintpbr-v2-1), Tencent Hunyuan 3D 2.1
-  Community License Agreement, with the territory, the use restrictions and the
-  section 3(d) notice given above for the shape model. licenses/hunyuan3d-paint.txt
-  lists the components the pipeline uses: DINOv2 giant (Apache-2.0,
-  licenses/dinov2.txt), Real-ESRGAN RealESRGAN_x4plus (BSD-3-Clause, Copyright
-  (c) 2021, Xintao Wang), xatlas (MIT) and the ported OpenCV functions below.
-  src/models/hy3dpaint/* and tools/hy3dpaint/* are a changed C++/HIP
-  reimplementation by the gufo3d authors, not Tencent's files.
 - UniRig (VAST-AI-Research/UniRig, weights VAST-AI/UniRig), Copyright (c) 2025
   VAST-AI-Research and contributors, MIT. licenses/unirig.txt
 
@@ -98,9 +78,6 @@ Other third-party code
 - xatlas (jpcy/xatlas), Copyright (c) 2018-2020 Jonathan Young, MIT. Vendored
   unchanged in third_party/xatlas (see README-gufo.md there).
   third_party/xatlas/LICENSE, licenses/xatlas.txt
-- OpenCV (opencv/opencv 4.10.0), Apache License 2.0: src/models/hy3dpaint/cv_ports.cpp
-  ports cv::Canny and cv::inpaint (INPAINT_NS). Copyright notices and text in
-  licenses/opencv.txt
 - Marching cubes triangle table (src/models/triposg/marching_cubes.cpp): layout
   of the public-domain tables published by Paul Bourke ("Polygonising a scalar
   field", 1994).
@@ -116,6 +93,23 @@ Other third-party code
   src/models/gufo3d/qi (vendored from gufo's src/models/qwen_image_21, renamed
   namespace) and the JSON/platform helpers they use come from gufo (gufo
   contributors, MIT, see LICENSE).
+
+No Tencent Hunyuan3D code
+------------------------
+
+This repository contains no code derived from Tencent's Hunyuan3D sources; the
+Hunyuan3D ports are the separate package gufo3d_hunyuan. What remains here and
+serves that package is written for this project (MIT) and follows no Tencent
+file:
+- neutral shape parameters of the TripoSG DiT, VAE and DINOv2 classes (widths,
+  head counts, LayerNorm epsilons, optional per-head q/k LayerNorm, output
+  sign, input size) and the DiT's feed-forward extension hook;
+- options of the mesh code (field sign, band test, Lewiner extraction, removal
+  of enclosed and of small loose parts; the small-part threshold 0.005 is the
+  value Hunyuan3D-2's post-processing passes to pymeshlab);
+- the request mapping of the object runner (src/provider/object_runner.*),
+  which also knows the request fields of the three models gufo3d_hunyuan
+  registers (hunyuan3d-2.1, hunyuan3d-2mv, hunyuan3d-2.1-paint).
 
 At run time the HIP build links AMD ROCm libraries (HIP runtime, rocBLAS,
 hipBLAS, hipBLASLt; MIT), which the host build ships with its own notices.
