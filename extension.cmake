@@ -194,6 +194,7 @@ gufo_extension_target(
   SOURCES
     src/models/unirig/prep.cpp
     src/models/unirig/skeleton.cpp
+    src/models/unirig/skeleton_check.cpp
     src/models/unirig/glb_rig.cpp
     src/models/unirig/head_region.cpp
     src/models/unirig/pipeline.cpp
@@ -287,6 +288,7 @@ gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu
 gufo3d_test(gufo3d_unirig_cpu_test tests/models/unirig/unirig_cpu_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_unirig_glb_malformed_test tests/models/unirig/glb_malformed_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_unirig_head_region_test tests/models/unirig/head_region_test.cpp gufo3d_unirig_cpu)
+gufo3d_test(gufo3d_unirig_skeleton_check_test tests/models/unirig/skeleton_check_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_hy3dpaint_fill_test tests/models/hy3dpaint/fill_test.cpp gufo3d_hy3dpaint_cpu)
 
 # ---------------------------------------------------------------------------------------------

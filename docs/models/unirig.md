@@ -34,6 +34,9 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 - `gufo.fix_stray_bones` (boolean, default **on for `vroid`**; environment `GUFO_UNIRIG_FIX_STRAY_BONES` = `1` / `0`): a free bone
   in the wrong place loses its weights to the other bones, see "Free bones in the wrong place" below. The check itself
   always runs and warns.
+- `gufo.retry_implausible` (integer 0..10, default **3 for `vroid`**, 0 otherwise; environment
+  `GUFO_UNIRIG_RETRY_IMPLAUSIBLE`): how often an implausible skeleton is generated again with the next seeds, see
+  "Skeleton check and retry" below. 0 = never; the check itself always runs and warns.
 - `gufo.full_hands` (boolean, default `false`): only with `skeleton_class` `vroid`; any other class is rejected with
   400 on `gufo.full_hands`. The grammar then enforces the complete humanoid, see "Complete hands" below.
 
@@ -88,6 +91,40 @@ neighbouring finger or in the palm. Only a GPU run on the figure shows whether t
 The decoder sees a mask it was not sampled with in the original pipeline, so results with the option differ from
 runs without it for the same seed even on figures that already gave 52 bones. Without the option the decoding is
 unchanged.
+
+## Skeleton check and retry (`gufo.retry_implausible`)
+
+An addition to the original (deliberate difference), for skeletons with `vroid` names
+(`src/models/unirig/skeleton_check.cpp`). With some seeds the skeleton network writes a skeleton that is no humanoid
+for the mesh at all: on one figure seed 42 put the upper chest at 19 %, the neck joint at 6 % and the head joint at
+2 % of the figure height (in a foot), with 73 bones, while seeds 7, 123 and 2024 gave a sound skeleton with 58 bones
+on the same mesh. Nothing can repair such a skeleton, but another seed can replace it.
+
+After decoding (and after the head joint fix) the pipeline checks, with heights as shares of the figure height
+(lowest to highest vertex):
+
+- the chain hips, spine, chest, upper chest, neck, head rises strictly;
+- hips above 15 %, neck joint above 40 %, head joint not above the top of the mesh;
+- both feet below 30 % and below the hips;
+- left and right upper arm, and left and right upper leg, on different sides of the hips, and the left arm on the
+  side of the left leg (the figure may face either way).
+
+The limits come from the sound runs: hips 30 to 42 %, neck joint 51 to 67 %, feet 7 to 10 % on large-headed
+figures; a figure of adult proportions has hips near 53 % and the neck joint near 84 %. They leave about half of the
+smallest sound value as margin. A head joint that is only too high inside the head is not judged here; that is the
+head joint check below.
+
+When the skeleton is implausible and `gufo.retry_implausible` is above 0, the skeleton is generated again (point
+sampling, encoder, decoder) with seed + 1, then seed + 2, ..., until it is plausible or the number of retries is
+used up. The rest of the run uses the seed of the skeleton that is kept, so the result equals a request with that
+seed. One more attempt costs the encoder and the token decoding again (`rig.seconds.encode` and `.tokens` are sums
+over the attempts), and the progress of the job goes back to the `encode` phase for it. If the last attempt is still implausible, its result comes back all the
+same, with the warning `SKELETON IMPLAUSIBLE after N attempts (seeds a to b): ... The result is not usable as a
+humanoid rig; try another seed` and without an error status.
+
+Telemetry `rig`: `seed_used`, `attempts`, `skeleton_check` = `{"plausible", "reasons": [...]}` (absent without the
+`vroid` body chain), `rejected` = `[{"seed", "reasons": [...]}, ...]` for the attempts before the one that is used.
+`rig.warnings` and the worker log name every rejected seed with its reasons.
 
 ## Head joint check (`gufo.fix_head_joint`)
 
@@ -266,5 +303,8 @@ Tests: `gufo3d_unirig_cpu_test` (serialisation codes against pointcept, grammar 
 voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_head_region_test` (rigid head on synthetic figures: a beard lobe
 below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, a groove
 across the face, a chest joint above the end of the beard, wrong torso weights in the beard, loose parts, the
-fallback without a clean cut or with a cut through the head, the head joint check and its fix, free bones in the wrong place and their fix, the defaults by class; with `<dump> <out>` it writes the head share for a mesh from a file),
+fallback without a clean cut or with a cut through the head, the head joint check and its fix, free bones in the wrong place and their fix, the defaults by class; with
+`<dump> <out>` it writes the head share for a mesh from a file), `gufo3d_unirig_skeleton_check_test` (skeleton
+plausibility on synthetic skeletons: sound proportions, the spine chain in a foot, swapped sides, feet too high; the
+retry with a generator that gives nonsense for the first seed),
 `gufo3d_unirig_gpu_test parity|rig`.

@@ -70,6 +70,9 @@ struct ObjektRequest {
     // UniRig: weights of free bones in the wrong place go to the other bones (unirig::check_stray_bones): 1 on, 0 off,
     // -1 = environment GUFO_UNIRIG_FIX_STRAY_BONES, else the default of the class (unirig::default_fix_stray_bones: on for vroid).
     int rig_fix_stray_bones = -1;
+    // UniRig: an implausible skeleton is generated again with the next seeds, at most this many times; -1 = environment
+    // GUFO_UNIRIG_RETRY_IMPLAUSIBLE, else the default of the class (unirig::default_retry_implausible: 3 for vroid).
+    int rig_retry_implausible = -1;
     // UniRig: grammar of a complete humanoid (22 body + 30 hand joints); only with a class that has a parts table.
     bool rig_full_hands = false;
     // Hunyuan3D Paint (texture an existing mesh): views of the multiview diffusion (6..9), view size

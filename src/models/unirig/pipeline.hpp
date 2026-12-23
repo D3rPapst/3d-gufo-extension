@@ -12,6 +12,7 @@
 
 #include "src/models/unirig/head_region.hpp"
 #include "src/models/unirig/net.hpp"
+#include "src/models/unirig/skeleton_check.hpp"
 #include "src/models/unirig/skeleton.hpp"
 
 namespace gufo::unirig {
@@ -34,6 +35,9 @@ struct RigOptions {
     // Free bones in the wrong place (check_stray_bones) lose their weights to the other bones. The check itself
     // always runs and warns.
     bool fix_stray_bones = false;
+    // An implausible skeleton (check_skeleton, vroid names) is generated again with seed + 1, seed + 2, ..., at most
+    // this many times; 0 = never. The whole run then uses the seed that gave the plausible skeleton.
+    int retry_implausible = 0;
     // Complete humanoid (22 body + 30 hand joints, fixed tree) enforced by the grammar; needs a class with a parts
     // table (vroid). See Grammar::enable_full_hands().
     bool full_hands = false;
@@ -53,6 +57,7 @@ struct RigResult {
     RigidHeadReport rigid_head;      // used == "" when the option was off
     HeadJointCheck head_joint;       // head == -1: not checked (no vroid head joint)
     std::vector<StrayBone> stray_bones;
+    SkeletonSearch skeleton_search;  // seed used, attempts, the check of the skeleton and the rejected attempts
 };
 
 bool rig_glb(SkeletonNet& skel, SkinNet& skin, std::span<const std::uint8_t> glb, const RigOptions& o, RigResult* out,

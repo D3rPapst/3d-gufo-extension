@@ -3,6 +3,7 @@
 // Written with AI assistance (Claude Code), 2026-12-20.
 #include "src/models/unirig/runner.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -61,6 +62,13 @@ public:
         };
         o.fix_head_joint = flag(r.rig_fix_head_joint, "GUFO_UNIRIG_FIX_HEAD_JOINT", default_fix_head_joint(o.cls));
         o.fix_stray_bones = flag(r.rig_fix_stray_bones, "GUFO_UNIRIG_FIX_STRAY_BONES", default_fix_stray_bones(o.cls));
+        o.retry_implausible = default_retry_implausible(o.cls);
+        if (r.rig_retry_implausible >= 0) {
+            o.retry_implausible = r.rig_retry_implausible;
+        } else if (const char* env = std::getenv("GUFO_UNIRIG_RETRY_IMPLAUSIBLE"); env != nullptr && *env >= '0' && *env <= '9') {
+            o.retry_implausible = std::atoi(env);
+        }
+        o.retry_implausible = std::clamp(o.retry_implausible, 0, kMaxRetryImplausible);
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
@@ -123,6 +131,22 @@ public:
                     json_string(g.skeleton.names[s.anchor]) + ",\"nearest\":" + json_string(g.skeleton.names[s.nearest]) + sb;
         }
         head += "]";
+        // skeleton check and the retry: seed that was used, attempts, reasons
+        {
+            auto list = [](const std::vector<std::string>& v) {
+                std::string s = "[";
+                for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "," : "") + json_string(v[i]);
+                return s + "]";
+            };
+            const SkeletonSearch& q = g.skeleton_search;
+            head += ",\"seed_used\":" + std::to_string(q.seed_used) + ",\"attempts\":" + std::to_string(q.attempts);
+            if (q.check.checked)
+                head += std::string(",\"skeleton_check\":{\"plausible\":") + (q.check.plausible ? "true" : "false") + ",\"reasons\":" + list(q.check.reasons) + "}";
+            head += ",\"rejected\":[";
+            for (std::size_t i = 0; i < q.rejected.size(); ++i)
+                head += std::string(i ? "," : "") + "{\"seed\":" + std::to_string(q.rejected[i].seed) + ",\"reasons\":" + list(q.rejected[i].reasons) + "}";
+            head += "]";
+        }
         out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +
                           (o.rigid_head ? "true" : "false") + head + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +
                           ",\"warnings\":[" + warnings + "],\"names\":[" + names + "]}";

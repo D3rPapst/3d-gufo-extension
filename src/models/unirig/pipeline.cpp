@@ -41,41 +41,57 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     out->vertices = in.positions.size();
     out->faces = in.faces.size();
     out->welded_vertices = m.vertices.size();
-    Random rng(o.seed);
-    const Samples ar = sample_mix(m, 65536, 8192, rng);
     out->seconds_prepare = since(t0);
     if (cancelled()) return false;
 
-    // ---- skeleton
-    t0 = std::chrono::steady_clock::now();
-    report("encode", 20);
-    if (!skel.Encode(ar.points, ar.normals, nullptr, error)) return false;
-    out->seconds_encode = since(t0);
-    t0 = std::chrono::steady_clock::now();
-    auto decoder = skel.Decoder(o.cls);
-    DecodeOptions d;
-    d.cls = o.cls;
-    d.greedy = o.greedy;
-    d.beams = o.beams;
-    d.max_new_tokens = o.max_new_tokens;
-    d.seed = o.seed ^ 0x5DEECE66Dull;
-    d.full_hands = o.full_hands;
-    d.cancel = o.cancel;
-    d.progress = [&](int step, int) { report("tokens", 40 + std::min(step, 600) * 400 / 600); };
-    if (!decode_tokens(*decoder, d, &out->tokens, error)) return false;
-    decoder.reset();
-    if (!detokenize(out->tokens, &out->skeleton, error)) {
-        if (error) *error = "the skeleton decoder produced an invalid sequence: " + *error;
+    // ---- skeleton: sample, encode, decode, check; again with the next seed while it is implausible
+    std::vector<std::string> attempt_warnings;
+    auto make = [&](std::uint64_t seed, std::string* err) {
+        auto ts = std::chrono::steady_clock::now();
+        report("encode", 20);
+        Random rng(seed);
+        const Samples ar = sample_mix(m, 65536, 8192, rng);
+        if (!skel.Encode(ar.points, ar.normals, nullptr, err)) return false;
+        out->seconds_encode += since(ts);
+        ts = std::chrono::steady_clock::now();
+        auto decoder = skel.Decoder(o.cls);
+        DecodeOptions d;
+        d.cls = o.cls;
+        d.greedy = o.greedy;
+        d.beams = o.beams;
+        d.max_new_tokens = o.max_new_tokens;
+        d.seed = seed ^ 0x5DEECE66Dull;
+        d.full_hands = o.full_hands;
+        d.cancel = o.cancel;
+        d.progress = [&](int step, int) { report("tokens", 40 + std::min(step, 600) * 400 / 600); };
+        out->tokens.clear();
+        out->skeleton = Skeleton();
+        if (!decode_tokens(*decoder, d, &out->tokens, err)) return false;
+        decoder.reset();
+        if (!detokenize(out->tokens, &out->skeleton, err)) {
+            if (err) *err = "the skeleton decoder produced an invalid sequence: " + *err;
+            return false;
+        }
+        out->seconds_tokens += since(ts);
+        attempt_warnings = out->skeleton.warnings;
+        // head joint against the mesh (same normalised frame); moved down on request, before the skin step sees it
+        out->head_joint = check_head_joint(out->skeleton, m.vertices);
+        if (!out->head_joint.plausible) {
+            if (o.fix_head_joint) fix_head_joint(&out->skeleton, m.vertices, &out->head_joint);
+            attempt_warnings.push_back(out->head_joint.warning);
+        }
+        if (o.cancel && o.cancel->load()) {
+            if (err) *err = "the job was cancelled";
+            return false;
+        }
+        return true;
+    };
+    if (!find_plausible_skeleton(o.seed, o.retry_implausible, make, [&] { return check_skeleton(out->skeleton, m.vertices); },
+                                 &out->skeleton_search, error))
         return false;
-    }
-    out->seconds_tokens = since(t0);
-    out->warnings.insert(out->warnings.end(), out->skeleton.warnings.begin(), out->skeleton.warnings.end());
-    // head joint against the mesh (same normalised frame); moved down on request, before the skin step sees it
-    out->head_joint = check_head_joint(out->skeleton, m.vertices);
-    if (!out->head_joint.plausible) {
-        if (o.fix_head_joint) fix_head_joint(&out->skeleton, m.vertices, &out->head_joint);
-        out->warnings.push_back(out->head_joint.warning);
-    }
+    const std::uint64_t seed = out->skeleton_search.seed_used;
+    out->warnings.insert(out->warnings.end(), out->skeleton_search.warnings.begin(), out->skeleton_search.warnings.end());
+    out->warnings.insert(out->warnings.end(), attempt_warnings.begin(), attempt_warnings.end());
     const Skeleton& sk = out->skeleton;
     const int J = static_cast<int>(sk.joints.size());
     if (cancelled()) return false;
@@ -121,7 +137,7 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     std::vector<Vec3> joints2 = joints;
     for (auto& v : joints2)
         for (int a = 0; a < 3; ++a) v[a] = static_cast<float>((v[a] - c2[a]) / s2);
-    Random rng2(o.seed + 1);
+    Random rng2(seed + 1);
     const Samples ss = sample_mix(ms, 32768, 8192, rng2, vskin, J);
     std::vector<float> pred;
     if (!skin_net.Predict(ss.points, ss.normals, ss.groups, joints2, &pred, nullptr, error)) return false;
