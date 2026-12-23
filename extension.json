@@ -456,6 +456,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_unirig_glb_malformed_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_unirig": {
       "requires": [
         "hip"
