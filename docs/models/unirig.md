@@ -96,16 +96,21 @@ straight across under the moustache, the upper part turns with the head and the 
 
 **`connected`**: the region is what hangs together with the skull on the surface, not what lies above a height.
 
-1. Seeds. Skull: the vertices above the head joint that are connected to the highest vertex. Torso: every vertex
-   below the third ancestor of the head (the chest joint of a `vroid` skeleton), and every vertex whose strongest bone
-   is more than four tree steps away from the head (lower arms, hands, hips, legs). Everything between is open:
-   lower face, beard, neck, collar, shoulders, hair.
+1. Seeds. Skull: the vertices above the head joint that are connected to the highest vertex. From them come the
+   skull height `H` (highest vertex minus head joint) and the skull radius `R` (median horizontal distance from the
+   skull axis in the lowest 15 % of the skull). Torso: every vertex below the third ancestor of the head (the chest
+   joint of a `vroid` skeleton), but never higher than `0.5 H` below the head joint, and every vertex whose
+   strongest bone is more than four tree steps away from the head (lower arms, hands, hips, legs). In a skeleton
+   with `vroid` names only the named joints seed by weight; the free spring bones (`bone_<i>`) can sit anywhere, also
+   in a beard, and seed nothing. Everything between is open: lower face, beard, neck, collar, shoulders, hair.
 2. A harmonic field `u` on the open vertices (1 at the skull seed, 0 at the torso seed; conjugate gradient with the
    diagonal as preconditioner). The conductance of an edge is its cotangent-like weight (length of the dual curve /
    edge length) times `exp(-c / 0.01)`, at least 0.002, where `c` is the concavity of its two vertices (distance of
    a vertex below the mean of its neighbours along the normal, in mean edge lengths, smoothed twice). The field
    therefore changes little across a convex bulge that grows out of the face and drops at a concave crease: the
-   collar, the groove where a beard lies on the chest, the fold under the chin.
+   collar, the groove where a beard lies on the chest, the fold under the chin. Creases on the outer surface of the
+   head near the head joint do not count (mouth, the furrow between moustache and chin beard, under the nose): above
+   `0.15 H` below the head joint the concavity is faded out between `0.65 R` and `0.8 R` from the skull axis.
 3. Head share `t = smoothstep((u - 0.3) / 0.4)`, smoothed five times over the neighbours. Where the border is a
    crease the seam is a few edges wide; where the surface runs smoothly from head to torso (long hair lying on the
    back, a bare neck) the share falls off over a longer stretch, so a turn of the head is spread over it instead of
@@ -119,13 +124,17 @@ straight across under the moustache, the upper part turns with the head and the 
 
 No clean cut, then `height` is used and the warning says why (`rigid head: mode "connected" found no clean cut (...),
 using "height"`): no vertex above the head joint, nothing that seeds the torso (a bust), the solver does not converge
-in 5 000 iterations, or the transition (`0.05 < t < 0.95`) has more than 35 % as many vertices as the head (a shape without a neck or
-crease, where the border would be arbitrary).
+in 5 000 iterations, the transition (`0.05 < t < 0.95`) has more than 35 % as many vertices as the head (a shape without a neck or
+crease, where the border would be arbitrary), or the cut runs through the head: more than 10 % of the border
+lies in the face zone (above `0.15 H` below the head joint) farther than `0.9 R` from the skull axis, i.e. on the
+outer surface of the head and not at a neck or collar. That happens when the torso seed is wrong (weights of a
+limb on the beard); the result would be a head whose mouth turns and whose chin stays.
 
 Telemetry `rig`: `rigid_head` (the option), `rigid_head_mode` (the mode that was used: `height`, `connected`, or
 `none` when the option is off or no head joint was found), `rigid_head_region` = `{"requested": mode asked for,
 "head_joint": index, "head_vertices": vertices with share >= 0.5 (`height`: set to 1), "transition_vertices",
-"cut_length": length of the border on the surface in the normalised frame (largest box edge = 2)}`. The worker log
+"cut_length": length of the border on the surface in the normalised frame (largest box edge = 2), "face_cut": share
+of that border on the outer surface of the head (0 on a good cut; `connected` is refused above 0.1)}`. The worker log
 and `warnings` carry `rigid head: N vertices set to the head bone` (`height`) or `rigid head (connected): N vertices
 follow the head bone, M in the transition, cut length L`.
 
@@ -140,7 +149,10 @@ Limits of `connected`:
 - The seam between a beard and the chest it was welded to still stretches when the head turns: the two were one
   surface. It is hidden under the beard for moderate angles.
 - For `articulationxl` it works when the head guess finds a joint; the tree distance and the third ancestor are then
-  taken from that tree, which is not a named humanoid.
+  taken from that tree, which is not a named humanoid, and every joint may seed the torso.
+- A beard or hair longer than half a skull height below the head joint can still be claimed by a chest joint that
+  sits above its lower end; the check above then refuses the cut when it would run across the face, not when it
+  runs through hair at the back.
 - Cost: 0.10 to 0.21 s on one core for figures of 100 000 vertices (11 000 to 28 000 open vertices, 190 to 270
   solver iterations).
 
@@ -185,6 +197,7 @@ duplicate cells at patch borders; the original on CUDA is not deterministic ther
 Tests: `gufo3d_unirig_cpu_test` (serialisation codes against pointcept, grammar against the original state machine,
 `full_hands` grammar and beam decoding on a decoder without a network, detokenise with part counts and warnings, FPS,
 voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_head_region_test` (rigid head on synthetic figures: a beard lobe
-below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, loose
-parts, the fallback without a clean cut; with `<dump> <out>` it writes the head share for a mesh from a file),
+below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, a groove
+across the face, a chest joint above the end of the beard, wrong torso weights in the beard, loose parts, the
+fallback without a clean cut or with a cut through the head; with `<dump> <out>` it writes the head share for a mesh from a file),
 `gufo3d_unirig_gpu_test parity|rig`.

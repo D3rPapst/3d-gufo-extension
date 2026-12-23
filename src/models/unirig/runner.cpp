@@ -89,9 +89,9 @@ public:
             char hb[256];
             std::snprintf(hb, sizeof hb,
                           ",\"rigid_head_region\":{\"requested\":%s,\"head_joint\":%d,\"head_vertices\":%zu,"
-                          "\"transition_vertices\":%zu,\"cut_length\":%.4f}",
+                          "\"transition_vertices\":%zu,\"cut_length\":%.4f,\"face_cut\":%.3f}",
                           json_string(g.rigid_head.requested).c_str(), g.rigid_head.head, g.rigid_head.stats.head_vertices,
-                          g.rigid_head.stats.transition_vertices, g.rigid_head.stats.cut_length);
+                          g.rigid_head.stats.transition_vertices, g.rigid_head.stats.cut_length, g.rigid_head.stats.face_cut);
             head += hb;
         }
         out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +

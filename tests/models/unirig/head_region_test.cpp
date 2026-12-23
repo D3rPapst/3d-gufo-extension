@@ -1,11 +1,13 @@
 // CPU tests of the rigid head region (src/models/unirig/head_region.hpp) on synthetic figures: a lathe surface
 // with a sphere head, a thin neck, a torso and a "beard" lobe that reaches from the face over the neck onto the
 // chest (one welded surface, a groove where the lobe meets the torso). Mode "connected" must take the lobe with
-// the head and leave the torso alone; mode "height" cuts the lobe at the head joint; without a clean cut
+// the head and leave the torso alone, also with a groove across the face or a chest joint that sits too high;
+// mode "height" cuts the lobe at the head joint; without a clean cut, or with a cut through the head,
 // "connected" falls back to "height".
 // With two arguments the test is a tool: <dump> <out> reads a mesh with weights and a skeleton (int32 V, F, J,
-// head; float verts[V*3] Z up; int32 faces[F*3]; int32 parents[J]; float joints[J*3]; float weights[V*J]) and
-// writes the head share (float[V]) of mode "connected", for checks against real figures.
+// head; float verts[V*3] Z up; int32 faces[F*3]; int32 parents[J]; float joints[J*3]; float weights[V*J];
+// optional int32 torso_joint[J]) and writes the head share (float[V]) of mode "connected", for checks against
+// real figures.
 // Written with AI assistance (Claude Code), 2026-12-23.
 #include <algorithm>
 #include <chrono>
@@ -31,7 +33,9 @@ void Expect(bool c, const std::string& what) {
 }
 
 constexpr double kPi = 3.14159265358979323846;
-enum class Shape { kBeard, kNoBeard, kColumn };
+enum class Shape { kBeard, kNoBeard, kColumn, kMouthGroove, kShortBeard };
+// kMouthGroove: the bearded figure with a deep groove across the whole lobe just below the head joint (between
+// moustache and chin beard). kShortBeard: the lobe ends in front of the neck (z = 0.22), above the torso.
 
 // Radius of the lathe surface at height z and angle phi (front = phi 0).
 double Radius(double z, double phi, Shape shape) {
@@ -44,11 +48,15 @@ double Radius(double z, double phi, Shape shape) {
     }
     const double d = 0.42 * 0.42 - (z - 0.58) * (z - 0.58);   // head: sphere of radius 0.42 around z = 0.58
     if (d > 0) r = std::max(r, std::sqrt(d));
-    if (shape == Shape::kBeard) {
+    if (shape == Shape::kBeard || shape == Shape::kMouthGroove || shape == Shape::kShortBeard) {
         const double a = std::fabs(std::remainder(phi, 2 * kPi));
-        const double groove = 0.05;
-        if (a < 0.8 && z >= -0.15 && z <= 0.45) r = std::max(r, 0.42);                               // the lobe
-        else if (a < 0.8 + groove / 0.35 && z >= -0.15 - groove && z < 0.1) r = std::min(r, 0.27);   // groove on the torso
+        const double groove = 0.05, bottom = shape == Shape::kShortBeard ? 0.22 : -0.15;
+        if (a < 0.8 && z >= bottom && z <= 0.45) {
+            r = std::max(r, 0.42);                                                                    // the lobe
+            if (shape == Shape::kMouthGroove && z >= 0.37 && z <= 0.43) r = 0.34;
+        } else if (a < 0.8 + groove / 0.35 && z >= bottom - groove && z < 0.1) {
+            r = std::min(r, 0.27);                                                                    // groove on the torso
+        }
     }
     return r;
 }
@@ -104,17 +112,19 @@ u::Skeleton MakeSkeleton(const std::vector<float>& jz, bool vroid_names = true) 
 
 double Angle(const u::Vec3& p) { return std::fabs(std::atan2(double(p[1]), double(p[0]))); }
 double Rxy(const u::Vec3& p) { return std::hypot(double(p[0]), double(p[1])); }
-bool InLobe(const u::Vec3& p) { return Rxy(p) > 0.41 && p[2] <= 0.44f && p[2] >= -0.14f && Angle(p) < 0.7; }
+bool InLobe(const u::Vec3& p, float bottom = -0.14f, float top = 0.44f) {
+    return Rxy(p) > 0.41 && p[2] <= top && p[2] >= bottom && Angle(p) < 0.7;
+}
 
 // Raw weights as a network might give them: one-hot on the joint below the vertex, the lobe on the upper chest.
-std::vector<float> MakeWeights(const Figure& m, const std::vector<float>& jz, bool lobe_on_chest) {
+std::vector<float> MakeWeights(const Figure& m, const std::vector<float>& jz, bool lobe_on_chest, float lobe_bottom = -0.15f) {
     const int J = static_cast<int>(jz.size());
     std::vector<float> rs(m.v.size() * J, 0.f);
     for (std::size_t i = 0; i < m.v.size(); ++i) {
         int j = 0;
         for (int k = 0; k < J; ++k)
             if (jz[k] <= m.v[i][2]) j = k;
-        if (lobe_on_chest && Rxy(m.v[i]) > 0.4 && m.v[i][2] >= -0.15f && m.v[i][2] <= 0.45f) j = 3;
+        if (lobe_on_chest && Rxy(m.v[i]) > 0.4 && m.v[i][2] >= lobe_bottom && m.v[i][2] <= 0.45f) j = 3;
         rs[i * J + j] = 1.f;
     }
     return rs;
@@ -142,17 +152,21 @@ int Tool(const char* in_path, const char* out_path) {
         std::cerr << "short file " << in_path << '\n';
         return 2;
     }
+    std::vector<std::int32_t> mask32(J);
+    std::vector<char> mask;
+    if (in.read(reinterpret_cast<char*>(mask32.data()), J * sizeof(std::int32_t))) mask.assign(mask32.begin(), mask32.end());
     const std::vector<int> parents(parents32.begin(), parents32.end());
     std::vector<float> share;
     u::HeadRegionStats st;
     std::string why;
     const auto t0 = std::chrono::steady_clock::now();
-    const bool ok = u::connected_head_share(v, f, rs, parents, joints, h[3], u::HeadRegionOptions(), &share, &st, &why);
+    const bool ok = u::connected_head_share(v, f, rs, parents, joints, h[3], u::HeadRegionOptions(), &share, &st, &why,
+                                            mask.empty() ? nullptr : &mask);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("connected: %s head_vertices %zu transition_vertices %zu cut_length %.4f seed_head %zu seed_torso %zu solved %zu "
-                "iterations %d seconds %.2f %s\n",
-                ok ? "ok" : "no clean cut", st.head_vertices, st.transition_vertices, st.cut_length, st.seed_head, st.seed_torso,
-                st.solved, st.iterations, seconds, why.c_str());
+    std::printf("connected: %s head_vertices %zu transition_vertices %zu cut_length %.4f face_cut %.3f torso_height %.3f seed_head %zu "
+                "seed_torso %zu solved %zu iterations %d seconds %.2f %s\n",
+                ok ? "ok" : "no clean cut", st.head_vertices, st.transition_vertices, st.cut_length, st.face_cut, st.torso_height,
+                st.seed_head, st.seed_torso, st.solved, st.iterations, seconds, why.c_str());
     std::vector<char> is_head;
     std::vector<float> rs2 = rs;
     const std::size_t n = u::rigid_head_height(parents, v, joints, h[3], &rs2, &is_head);
@@ -253,6 +267,108 @@ int main(int argc, char** argv) {
         // unknown mode strings behave like "height"
         std::vector<float> c = MakeWeights(m, jz, true);
         Expect(u::apply_rigid_head(sk, m.v, m.f, sk.joints, "", opt, &c).used == "height" && c == b, "empty mode is height");
+    }
+
+    // ---- a groove inside the face is never the cut: deep groove across the whole lobe just below the head joint
+    {
+        const Figure m = MakeFigure(Shape::kMouthGroove);
+        const u::Skeleton sk = MakeSkeleton(jz);
+        const std::vector<float> rs = MakeWeights(m, jz, true);
+        std::vector<float> share;
+        u::HeadRegionStats st;
+        std::string why;
+        const bool ok = u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why);
+        Expect(ok, "mouth groove: a clean cut is found (" + why + ")");
+        if (ok) {
+            std::size_t below = 0, groove = 0;
+            float below_min = 1, groove_min = 1, torso_max = 0;
+            for (std::size_t i = 0; i < m.v.size(); ++i) {
+                const u::Vec3& p = m.v[i];
+                if (InLobe(p, -0.14f, 0.35f)) {
+                    ++below;
+                    below_min = std::min(below_min, share[i]);
+                }
+                if (Angle(p) < 0.7 && p[2] >= 0.37f && p[2] <= 0.43f) {
+                    ++groove;
+                    groove_min = std::min(groove_min, share[i]);
+                }
+                if (p[2] < -0.21f) torso_max = std::max(torso_max, share[i]);
+            }
+            Expect(below > 400 && groove > 50, "mouth groove: the figure has the groove and a lobe below it");
+            Expect(below_min >= 0.85f, "mouth groove: the lobe below the groove follows the head (smallest share " + std::to_string(below_min) + ")");
+            Expect(groove_min >= 0.95f, "mouth groove: the groove itself follows the head (smallest share " + std::to_string(groove_min) + ")");
+            Expect(torso_max <= 0.05f && st.face_cut == 0.0, "mouth groove: the cut stays at the neck, none of it on the head");
+        }
+    }
+
+    // ---- a chest joint that sits too high does not claim the beard: short lobe in front of the neck, chest joint
+    // above its lower end. The torso seed by height starts half a skull height below the head joint at the earliest.
+    {
+        const Figure m = MakeFigure(Shape::kShortBeard);
+        const std::vector<float> high = {-0.8f, -0.5f, 0.36f, 0.38f, 0.40f, 0.45f};
+        const u::Skeleton sk = MakeSkeleton(high);
+        const std::vector<float> rs = MakeWeights(m, high, true, 0.22f);
+        std::vector<float> share;
+        u::HeadRegionStats st;
+        std::string why;
+        const bool ok = u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why);
+        Expect(ok, "high chest joint: a clean cut is found (" + why + ")");
+        if (ok) {
+            std::size_t lobe = 0;
+            float lobe_min = 1;
+            for (std::size_t i = 0; i < m.v.size(); ++i)
+                if (InLobe(m.v[i], 0.23f)) {
+                    ++lobe;
+                    lobe_min = std::min(lobe_min, share[i]);
+                }
+            Expect(lobe > 200 && lobe_min >= 0.85f, "high chest joint: the lobe follows the head (smallest share " + std::to_string(lobe_min) + ")");
+            Expect(std::fabs(st.torso_height - 0.175) < 1e-3, "high chest joint: torso seed below 0.175, not below the chest joint at 0.36");
+        }
+        // without the limit (torso_drop far negative = the chest joint alone decides) the same figure is cut through
+        // the lobe, and the self-check refuses that cut
+        u::HeadRegionOptions old = opt;
+        old.torso_drop = -100;
+        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, old, &share, &st, &why) &&
+                   why.find("the cut runs through the head: ") == 0 && st.face_cut > opt.max_face_cut,
+               "high chest joint without the limit: the cut through the lobe is refused (" + why + ")");
+    }
+
+    // ---- wrong torso seed inside the beard: the cut would run across the lobe at the head joint -> refused
+    {
+        const Figure m = MakeFigure(Shape::kBeard);
+        const u::Skeleton sk = MakeSkeleton(jz);
+        std::vector<float> rs = MakeWeights(m, jz, true);
+        for (std::size_t i = 0; i < m.v.size(); ++i)
+            if (Rxy(m.v[i]) > 0.4 && m.v[i][2] < 0.35f && m.v[i][2] >= -0.15f) {   // lower lobe: strongest bone = hips
+                std::fill(rs.begin() + i * J, rs.begin() + (i + 1) * J, 0.f);
+                rs[i * J + 0] = 1.f;
+            }
+        std::vector<float> share, ref = rs;
+        u::HeadRegionStats st;
+        std::string why;
+        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why) &&
+                   why.find("the cut runs through the head: ") == 0 && st.face_cut > 0.2,
+               "wrong torso seed in the lobe: the cut through the head is refused (" + why + ")");
+        const u::RigidHeadReport r = u::apply_rigid_head(sk, m.v, m.f, sk.joints, "connected", opt, &rs);
+        u::rigid_head_height(sk.parents, m.v, sk.joints, head, &ref);
+        Expect(r.used == "height" && rs == ref && r.warnings.size() == 2 &&
+                   r.warnings[0].find("found no clean cut (the cut runs through the head") != std::string::npos,
+               "wrong torso seed in the lobe: fallback to height with a warning");
+        // the same vertices on a spring bone (a joint outside torso_joint) seed nothing: the lobe follows the head
+        std::vector<char> named(J, 1);
+        named[0] = 0;
+        std::vector<float> rs2 = MakeWeights(m, jz, true);
+        for (std::size_t i = 0; i < m.v.size(); ++i)
+            if (Rxy(m.v[i]) > 0.4 && m.v[i][2] < 0.35f && m.v[i][2] >= -0.15f) {
+                std::fill(rs2.begin() + i * J, rs2.begin() + (i + 1) * J, 0.f);
+                rs2[i * J + 0] = 1.f;
+            }
+        const bool ok = u::connected_head_share(m.v, m.f, rs2, sk.parents, sk.joints, head, opt, &share, &st, &why, &named);
+        float lobe_min = 1;
+        if (ok)
+            for (std::size_t i = 0; i < m.v.size(); ++i)
+                if (InLobe(m.v[i])) lobe_min = std::min(lobe_min, share[i]);
+        Expect(ok && lobe_min >= 0.85f, "joints outside torso_joint do not seed the torso (" + why + ")");
     }
 
     // ---- no beard: head and neck against the torso

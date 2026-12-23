@@ -5,7 +5,8 @@
 //   connected  the part of the surface that hangs together with the skull: a harmonic field between a skull seed
 //              and a torso seed with conductances that are small across concave creases (collar, the groove
 //              under a beard), so a beard, long ears or hair below the head joint stay with the head and the
-//              border follows the crease. The border is soft (see connected_head_share).
+//              border follows the crease. The border is soft (see connected_head_share). A border that runs over
+//              the outer surface of the head (through the face) is refused.
 // CPU only, no weights needed. See docs/models/unirig.md.
 // Written with AI assistance (Claude Code), 2026-12-23.
 #pragma once
@@ -28,6 +29,13 @@ struct HeadRegionOptions {
     double crease_floor = 0.002;   // smallest conductance factor of an edge
     int concavity_smooth = 2;      // umbrella smoothing steps of the per-vertex concavity
     int near_distance = 4;         // joints up to this tree distance from the head never seed the torso by weight
+    // Sizes below are fractions of the skull height H (highest skull vertex - head joint) or of the skull radius R
+    // (median horizontal distance of the skull vertices in the lowest face_drop * H from the skull axis).
+    double torso_drop = 0.5;       // the torso seed by height starts at least this far (x H) below the head joint
+    double face_drop = 0.15;       // the face zone reaches this far (x H) below the head joint
+    double face_radius_low = 0.65, face_radius_high = 0.8;   // creases in the face zone count fully below / not above (x R)
+    double face_cut_radius = 0.9;  // a border in the face zone beyond this radius (x R) lies on the head itself
+    double max_face_cut = 0.1;     // more than this share of the border on the head itself = the cut runs through the head
     double share_low = 0.3, share_high = 0.7;   // field values mapped to head share 0 and 1 (smoothstep between)
     int share_smooth = 5;          // umbrella smoothing steps of the share: the seam is at least a few edges wide
     double max_transition = 0.35;  // more transition vertices than this fraction of the head vertices = no clean cut
@@ -40,17 +48,21 @@ struct HeadRegionStats {
     std::size_t transition_vertices = 0;   // 0.05 < share < 0.95
     std::size_t seed_head = 0, seed_torso = 0, solved = 0;
     double cut_length = 0;                 // length of the border share = 0.5 on the surface, in the units of `verts`
+    double face_cut = 0;                   // share of that border on the outer surface of the head (0 = none)
+    double torso_height = 0;               // the torso seed by height lies below this (up axis)
     int iterations = 0;
 };
 
 // Head share t [V] in 0..1 of every vertex (1 = follows the head, 0 = does not), from the mesh (welded, Z up),
 // the raw weights rs [V x J] (only the strongest bone of a vertex is used, for the torso seed) and the joints in
-// the same frame. false + reason when there is no clean cut: no vertex above the head joint, nothing that seeds
-// the torso, the solver does not converge, or the transition is wider than max_transition.
+// the same frame. torso_joint [J] (optional) marks the joints whose vertices may seed the torso by weight; joints
+// of unknown meaning (spring bones) should be left out. false + reason when there is no clean cut: no vertex above
+// the head joint, nothing that seeds the torso, the solver does not converge, the transition is wider than
+// max_transition, or the border runs over the head itself (max_face_cut).
 bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<float>& rs,
                           const std::vector<int>& parents, const std::vector<Vec3>& joints, int head,
                           const HeadRegionOptions& o, std::vector<float>* share, HeadRegionStats* stats,
-                          std::string* reason);
+                          std::string* reason, const std::vector<char>* torso_joint = nullptr);
 
 // Writes the share into the weights: the head joint and its descendants get t of a row (their distribution is
 // kept; all of it goes to the head joint when they had none), the other joints 1 - t (distribution kept; the
@@ -76,7 +88,8 @@ struct RigidHeadReport {
 };
 
 // The whole step of the pipeline: finds the head joint, applies `mode` to rs and falls back from "connected" to
-// "height" when there is no clean cut.
+// "height" when there is no clean cut. In a skeleton with vroid names only the named joints ("J_Bip_...") seed
+// the torso by weight, the free spring bones do not.
 RigidHeadReport apply_rigid_head(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Face>& faces,
                                  const std::vector<Vec3>& joints, const std::string& mode,
                                  const HeadRegionOptions& o, std::vector<float>* rs);

@@ -219,7 +219,7 @@ std::size_t rigid_head_height(const std::vector<int>& parents, const std::vector
 bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<float>& rs,
                           const std::vector<int>& parents, const std::vector<Vec3>& joints, int head,
                           const HeadRegionOptions& o, std::vector<float>* share, HeadRegionStats* stats,
-                          std::string* reason) {
+                          std::string* reason, const std::vector<char>* torso_joint) {
     auto fail = [&](const std::string& why) {
         if (reason) *reason = why;
         return false;
@@ -262,7 +262,33 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
         }
     }
 
-    // torso seed: strongest bone far from the head in the tree, or below the third ancestor of the head
+    // skull size: height H above the head joint, axis (mean of the skull seed) and radius R (median horizontal
+    // distance from the axis in the lowest face_drop * H of the skull); rad = horizontal distance / R
+    double ztop = zh, axis[2] = {0, 0};
+    for (std::size_t i = 0; i < V; ++i) {
+        if (seed[i] != kHead) continue;
+        ztop = std::max(ztop, double(verts[i][kUp]));
+        axis[0] += verts[i][0];
+        axis[1] += verts[i][1];
+    }
+    axis[0] /= static_cast<double>(n_head);
+    axis[1] /= static_cast<double>(n_head);
+    const double skull = ztop - zh;
+    auto radius = [&](std::size_t i) { return std::hypot(verts[i][0] - axis[0], verts[i][1] - axis[1]); };
+    std::vector<double> ring;
+    for (std::size_t i = 0; i < V; ++i)
+        if (seed[i] == kHead && verts[i][kUp] <= zh + o.face_drop * skull) ring.push_back(radius(i));
+    double skull_radius = 0;
+    if (!ring.empty()) {
+        std::sort(ring.begin(), ring.end());
+        skull_radius = ring.size() % 2 ? ring[ring.size() / 2] : (ring[ring.size() / 2 - 1] + ring[ring.size() / 2]) / 2;
+    }
+    if (!(skull > 0) || !(skull_radius > 0)) return fail("no skull above the head joint");
+    const double zface = zh - o.face_drop * skull;
+
+    // torso seed: strongest bone far from the head in the tree (only joints of torso_joint), or below the third
+    // ancestor of the head, but never higher than torso_drop * H below the head joint: a chest joint that sits too
+    // high must not claim a beard
     const std::vector<char> sub = head_subtree(parents, head);
     std::vector<int> td(J, 1 << 20);
     for (int j = 0; j < J; ++j)
@@ -276,13 +302,15 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
         }
     int low = head;
     for (int k = 0; k < 3 && parents[low] >= 0; ++k) low = parents[low];
-    const float zlow = joints[low][kUp];
+    const double zlow = std::min(double(joints[low][kUp]), zh - o.torso_drop * skull);
+    const bool masked = torso_joint != nullptr && torso_joint->size() == static_cast<std::size_t>(J);
     std::size_t n_torso = 0;
     for (std::size_t i = 0; i < V; ++i) {
         if (seed[i] != kFree) continue;
         const float* row = rs.data() + i * J;
         const int top = static_cast<int>(std::max_element(row, row + J) - row);
-        if (td[top] > o.near_distance || verts[i][kUp] < zlow) {
+        const bool far = td[top] > o.near_distance && (!masked || (*torso_joint)[top] != 0);
+        if (far || verts[i][kUp] < zlow) {
             seed[i] = kTorso;
             ++n_torso;
         }
@@ -328,14 +356,21 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
         }
     }
 
-    // harmonic field on the unknowns: conductance = dual length / edge length * crease factor
+    // per edge: is it in the face zone (above zface), and how far out (x R)
+    auto edge_z = [&](const Edge& e) { return (double(verts[e.a][kUp]) + verts[e.b][kUp]) / 2; };
+    auto edge_rad = [&](const Edge& e) { return (radius(e.a) + radius(e.b)) / 2 / skull_radius; };
+
+    // harmonic field on the unknowns: conductance = dual length / edge length * crease factor. Creases on the
+    // outer surface of the head near the head joint (mouth, under the nose) do not count.
     int iterations = 0;
     if (!unknown.empty()) {
         const std::vector<double> conc = concavity(verts, faces, g, mean_edge, o.concavity_smooth);
         std::vector<double> w(g.edges.size());
         for (std::size_t k = 0; k < g.edges.size(); ++k) {
             const Edge& e = g.edges[k];
-            const double c = std::max((conc[e.a] + conc[e.b]) / 2, 0.0);
+            double c = std::max((conc[e.a] + conc[e.b]) / 2, 0.0);
+            if (edge_z(e) > zface)
+                c *= std::clamp((o.face_radius_high - edge_rad(e)) / std::max(o.face_radius_high - o.face_radius_low, 1e-9), 0.0, 1.0);
             const double factor = std::max(std::exp(-c / o.crease_scale), o.crease_floor);
             w[k] = e.length > 0 ? e.dual / e.length * factor : 0.0;
         }
@@ -423,10 +458,18 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
         if (u[i] > 0.05 && u[i] < 0.95) ++st.transition_vertices;
     }
     st.cut_length = border_length(g, mark);
+    st.torso_height = zlow;
+    double on_head = 0;
+    for (const Edge& e : g.edges)
+        if (mark[e.a] != mark[e.b] && edge_z(e) > zface && edge_rad(e) > o.face_cut_radius) on_head += e.dual;
+    st.face_cut = st.cut_length > 0 ? on_head / st.cut_length : 0.0;
     if (stats) *stats = st;
     if (static_cast<double>(st.transition_vertices) > o.max_transition * static_cast<double>(st.head_vertices))
         return fail("no clean cut: " + std::to_string(st.transition_vertices) + " vertices between head and torso for " +
                     std::to_string(st.head_vertices) + " head vertices");
+    if (st.face_cut > o.max_face_cut)
+        return fail("the cut runs through the head: " + std::to_string(static_cast<int>(st.face_cut * 100 + 0.5)) +
+                    " % of the border lies on the outer surface of the head near the head joint");
     share->resize(V);
     for (std::size_t i = 0; i < V; ++i) (*share)[i] = static_cast<float>(u[i]);
     return true;
@@ -464,9 +507,17 @@ RigidHeadReport apply_rigid_head(const Skeleton& sk, const std::vector<Vec3>& ve
         return r;
     }
     if (r.requested == "connected") {
+        // vroid names: only the named joints seed the torso by weight, spring bones ("bone_<i>") can sit anywhere
+        std::vector<char> named(sk.names.size(), 0);
+        bool vroid = false;
+        for (std::size_t j = 0; j < sk.names.size(); ++j) {
+            named[j] = sk.names[j].rfind("J_Bip_", 0) == 0;
+            vroid = vroid || named[j] != 0;
+        }
         std::vector<float> share;
         std::string why;
-        if (connected_head_share(verts, faces, *rs, sk.parents, joints, r.head, o, &share, &r.stats, &why)) {
+        if (connected_head_share(verts, faces, *rs, sk.parents, joints, r.head, o, &share, &r.stats, &why,
+                                 vroid ? &named : nullptr)) {
             apply_head_share(sk.parents, r.head, share, rs);
             r.used = "connected";
             char buf[64];
