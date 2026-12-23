@@ -48,24 +48,15 @@ int main() {
 
   const fs::path tripo = root / "triposg.safetensors";
   WriteSafetensors(tripo, "{\"format\":\"pt\",\"gufo.triposg.format\":\"1\"}");
-  const fs::path hunyuan = root / "hunyuan3d-2.1-shape.safetensors";
-  WriteSafetensors(hunyuan, "{\"format\":\"pt\",\"gufo.hunyuan3d.format\":\"1\"}");
+  // A converted file of another package's model: no provider here claims it.
+  const fs::path foreign = root / "foreign.safetensors";
+  WriteSafetensors(foreign, "{\"format\":\"pt\",\"gufo.foreign.format\":\"1\"}");
   const fs::path other = root / "other.safetensors";
   WriteSafetensors(other, "{\"format\":\"pt\"}");
 
   Expect(g::SafetensorsMetadata(tripo.string(), "gufo.triposg.format") == "1", "metadata read");
   Expect(g::SafetensorsMetadata((root / "missing.safetensors").string(), "x").empty(), "missing file");
-  Expect(g::ProbeTriposg(tripo.string()) && !g::ProbeTriposg(hunyuan.string()) && !g::ProbeTriposg(other.string()), "triposg probe");
-  Expect(g::ProbeHunyuan3d(hunyuan.string()) && !g::ProbeHunyuan3d(tripo.string()), "hunyuan3d probe");
-  const fs::path hunyuan_mv = root / "hunyuan3d-2mv-turbo.safetensors";
-  WriteSafetensors(hunyuan_mv, "{\"format\":\"pt\",\"gufo.hunyuan3d_mv.format\":\"1\",\"gufo.hunyuan3d_mv.variant\":\"turbo\"}");
-  Expect(g::ProbeHunyuan3dMv(hunyuan_mv.string()) && !g::ProbeHunyuan3dMv(hunyuan.string()) && !g::ProbeHunyuan3d(hunyuan_mv.string()),
-         "hunyuan3d_mv probe (and hunyuan3d does not claim it)");
-  {
-    std::string e;
-    Expect(!g::ResolveHunyuan3dMv(hunyuan.string(), &e) && e.find("hunyuan3d_mv/convert_to_gufo.py") != std::string::npos,
-           "hunyuan3d_mv resolver names the converter");
-  }
+  Expect(g::ProbeTriposg(tripo.string()) && !g::ProbeTriposg(foreign.string()) && !g::ProbeTriposg(other.string()), "triposg probe");
   Expect(!g::ProbeTrellis2(tripo.string()) && !g::ProbeHi3d(tripo.string()), "directory probes ignore files");
   std::string error;
   Expect(!g::ResolveTriposg(other.string(), &error) && error.find("convert_hf_to_gufo") != std::string::npos, "triposg resolver names the converter");

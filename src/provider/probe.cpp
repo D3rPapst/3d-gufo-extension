@@ -117,20 +117,6 @@ bool ResolveTriposg(std::string_view model_root, std::string* error) {
   return ResolveConvertedFile(model_root, "gufo.triposg.format", "TripoSG", "tools/triposg/convert_hf_to_gufo.py", error);
 }
 
-bool ProbeHunyuan3d(std::string_view model_root) { return ProbeConvertedFile(model_root, "gufo.hunyuan3d.format"); }
-
-bool ResolveHunyuan3d(std::string_view model_root, std::string* error) {
-  return ResolveConvertedFile(model_root, "gufo.hunyuan3d.format", "Hunyuan3D-2.1", "tools/hunyuan3d/convert_to_gufo.py",
-                              error);
-}
-
-bool ProbeHunyuan3dMv(std::string_view model_root) { return ProbeConvertedFile(model_root, "gufo.hunyuan3d_mv.format"); }
-
-bool ResolveHunyuan3dMv(std::string_view model_root, std::string* error) {
-  return ResolveConvertedFile(model_root, "gufo.hunyuan3d_mv.format", "Hunyuan3D-2mv",
-                              "tools/hunyuan3d_mv/convert_to_gufo.py", error);
-}
-
 bool ProbeTrellis2(std::string_view model_root) {
   const fs::path dir = PathOf(model_root);
   if (!IsDirectory(dir)) return false;
@@ -189,18 +175,6 @@ bool ResolveUnirig(std::string_view model_root, std::string* error) {
   if (ProbeUnirig(model_root)) return true;
   return SetError(error, "UniRig: " + PathOf(model_root).string() +
                              " needs unirig_skeleton.safetensors and unirig_skin.safetensors from tools/unirig/convert.py");
-}
-
-bool ProbeHy3dPaint(std::string_view model_root) {
-  const fs::path dir = PathOf(model_root);
-  return IsDirectory(dir) && IsFile(dir / "hy3dpaint_vae.safetensors") && IsFile(dir / "hy3dpaint_dino.safetensors") &&
-         MetadataOf(dir / "hy3dpaint_unet.safetensors", "format") == "gufo.hy3dpaint";
-}
-
-bool ResolveHy3dPaint(std::string_view model_root, std::string* error) {
-  if (ProbeHy3dPaint(model_root)) return true;
-  return SetError(error, "Hunyuan3D Paint: " + PathOf(model_root).string() +
-                             " needs hy3dpaint_unet / _vae / _dino (+ _esrgan) .safetensors from tools/hy3dpaint/convert.py");
 }
 
 }  // namespace gufo::models::gufo3d

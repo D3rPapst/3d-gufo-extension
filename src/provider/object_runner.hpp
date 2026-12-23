@@ -1,6 +1,12 @@
 // gufo3d as an `object_generation` provider (Gufo's experimental media capability,
 // <gufo/ext/experimental/object_generation.hpp>): the host-side glue between the core contract
-// and the five model runners (triposg::ObjektRunner).
+// and the model runners (triposg::ObjektRunner).
+//
+// The enum below also names the three models of the companion package gufo3d_hunyuan
+// (kHunyuan3d, kHunyuan3dMv, kHy3dPaint): that package registers their providers and brings their
+// runners, and wraps them with CreateObjectRunner from here, so the request fields of all models
+// are declared and checked in one place. This file is request plumbing of this project; it
+// contains no model code.
 //
 // Everything here is CPU code without HIP, so it builds and is tested in a CPU build with a fake
 // runner: the per-model field declarations (Capabilities), the request checks the host runs

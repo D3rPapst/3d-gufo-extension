@@ -1,4 +1,4 @@
-// UniRig GLB reader / writer against broken files (the mesh arrives as gufo.mesh; Hunyuan3D Paint
+// UniRig GLB reader / writer against broken files (the mesh arrives as gufo.mesh; the paint port of gufo3d_hunyuan
 // reads it through the same function): indices of children, scenes, meshes, accessors and
 // bufferViews outside their arrays, sizes that wrap, missing fields, broken containers, node cycles
 // and counts above the limits. Every accepted file also goes through write_rigged_glb and back.

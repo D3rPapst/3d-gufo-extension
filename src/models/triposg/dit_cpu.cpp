@@ -102,69 +102,22 @@ struct Rng {
 
 }  // namespace
 
-std::vector<MoeRoute> moe_route(const float* logits, int tokens, int experts, int top_k) {
-    std::vector<MoeRoute> routes(static_cast<std::size_t>(experts));
-    std::vector<float> p(static_cast<std::size_t>(experts));
-    std::vector<int> order(static_cast<std::size_t>(experts));
-    for (int t = 0; t < tokens; ++t) {
-        const float* l = logits + static_cast<std::size_t>(t) * static_cast<std::size_t>(experts);
-        float m = -INFINITY;
-        for (int e = 0; e < experts; ++e) m = std::max(m, l[e]);
-        float sum = 0.f;
-        for (int e = 0; e < experts; ++e) { p[static_cast<std::size_t>(e)] = std::exp(l[e] - m); sum += p[static_cast<std::size_t>(e)]; }
-        for (int e = 0; e < experts; ++e) { p[static_cast<std::size_t>(e)] /= sum; order[static_cast<std::size_t>(e)] = e; }
-        // Highest probability first; on ties the lower expert index wins.
-        std::partial_sort(order.begin(), order.begin() + top_k, order.end(), [&](int a, int b) {
-            return p[static_cast<std::size_t>(a)] > p[static_cast<std::size_t>(b)] ||
-                   (p[static_cast<std::size_t>(a)] == p[static_cast<std::size_t>(b)] && a < b);
-        });
-        for (int k = 0; k < top_k; ++k) {
-            MoeRoute& r = routes[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])];
-            r.rows.push_back(t);
-            r.weights.push_back(p[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])]);
-        }
-    }
-    return routes;
+void dit_linear_cpu(const float* in, int tokens, const float* w, const float* b, int rows, int cols, float* out, bool gelu) {
+    linear(in, tokens, w, b, rows, cols, out, gelu);
 }
-
-namespace {
-
-// out[N, W] (the shared expert's output) += sum over the routed experts of weight * FFN_e(x).
-void moe_add_cpu(const DitShape& s, const DitBlockWeights& b, const float* x, int N, float* out) {
-    const int W = s.width;
-    std::vector<float> logits(static_cast<std::size_t>(N) * static_cast<std::size_t>(s.experts));
-    linear(x, N, b.gate_w.data(), nullptr, s.experts, W, logits.data(), false);
-    const std::vector<MoeRoute> routes = moe_route(logits.data(), N, s.experts, s.moe_top_k);
-    for (int e = 0; e < s.experts; ++e) {
-        const MoeRoute& r = routes[static_cast<std::size_t>(e)];
-        const int n = static_cast<int>(r.rows.size());
-        if (n == 0) continue;
-        std::vector<float> xs(static_cast<std::size_t>(n) * static_cast<std::size_t>(W));
-        for (int i = 0; i < n; ++i)
-            std::copy(x + static_cast<std::size_t>(r.rows[static_cast<std::size_t>(i)]) * W,
-                      x + static_cast<std::size_t>(r.rows[static_cast<std::size_t>(i)] + 1) * W,
-                      xs.begin() + static_cast<std::ptrdiff_t>(i) * W);
-        const DitExpertWeights& ew = b.experts[static_cast<std::size_t>(e)];
-        std::vector<float> h(static_cast<std::size_t>(n) * static_cast<std::size_t>(s.mlp)), y(xs.size());
-        linear(xs.data(), n, ew.ff1_w.data(), ew.ff1_b.data(), s.mlp, W, h.data(), true);
-        linear(h.data(), n, ew.ff2_w.data(), ew.ff2_b.data(), W, s.mlp, y.data(), false);
-        for (int i = 0; i < n; ++i) {
-            float* o = out + static_cast<std::size_t>(r.rows[static_cast<std::size_t>(i)]) * W;
-            const float wgt = r.weights[static_cast<std::size_t>(i)];
-            for (int c = 0; c < W; ++c) o[c] += wgt * y[static_cast<std::size_t>(i) * W + c];
-        }
-    }
-}
-
-}  // namespace
 
 bool DitHostWeights::FromFile(const std::filesystem::path& file, DitHostWeights* out, std::string* error,
-                              const DitShape& shape) {
+                              const DitShape& shape, const DitFfnExtension& extension) {
+    if (shape.extended_layers > 0 && (!extension.load || !extension.add)) {
+        if (error) *error = "DiT: extended_layers without a feed-forward extension";
+        return false;
+    }
     auto tf = std::make_shared<models::gufo3d::TensorFile>();
     if (!tf->Open(file, error)) return false;
     tf->set_prefix("dit.");
     const DitShape s = shape;
     out->shape = s;
+    out->extension = extension;
     const std::size_t W = static_cast<std::size_t>(s.width);
     auto read = [&](const std::string& name, std::size_t count, std::vector<float>* dst) {
         return tf->ReadF32(name, count, dst, error);
@@ -177,7 +130,7 @@ bool DitHostWeights::FromFile(const std::filesystem::path& file, DitHostWeights*
         !read("proj_out.weight", static_cast<std::size_t>(s.in_channels) * W, &st.proj_out_w) ||
         !read("proj_out.bias", static_cast<std::size_t>(s.in_channels), &st.proj_out_b))
         return false;
-    out->load_block = [tf, s](int layer, DitBlockWeights* b, std::string* err) {
+    out->load_block = [tf, s, extension](int layer, DitBlockWeights* b, std::string* err) {
         const std::size_t W = static_cast<std::size_t>(s.width);
         const std::size_t D = static_cast<std::size_t>(s.head_dim());
         const std::string p = "blocks." + std::to_string(layer) + ".";
@@ -201,14 +154,9 @@ bool DitHostWeights::FromFile(const std::filesystem::path& file, DitHostWeights*
             return read(f + "net.0.proj.weight", M * W, w1) && read(f + "net.0.proj.bias", M, b1) &&
                    read(f + "net.2.weight", W * M, w2) && read(f + "net.2.bias", W, b2);
         };
-        if (ok && s.is_moe(layer)) {
-            ok = read("moe.gate.weight", static_cast<std::size_t>(s.experts) * W, &b->gate_w) &&
-                 read_ff("moe.shared_experts.", &b->ff1_w, &b->ff1_b, &b->ff2_w, &b->ff2_b);
-            b->experts.resize(static_cast<std::size_t>(s.experts));
-            for (int e = 0; ok && e < s.experts; ++e) {
-                DitExpertWeights& x = b->experts[static_cast<std::size_t>(e)];
-                ok = read_ff("moe.experts." + std::to_string(e) + ".", &x.ff1_w, &x.ff1_b, &x.ff2_w, &x.ff2_b);
-            }
+        if (ok && s.is_extended(layer)) {
+            b->extension = extension.load(layer, read);
+            ok = b->extension != nullptr && read_ff(extension.base_prefix, &b->ff1_w, &b->ff1_b, &b->ff2_w, &b->ff2_b);
         } else if (ok) {
             ok = read_ff("ff.", &b->ff1_w, &b->ff1_b, &b->ff2_w, &b->ff2_b);
         }
@@ -220,9 +168,11 @@ bool DitHostWeights::FromFile(const std::filesystem::path& file, DitHostWeights*
     return true;
 }
 
-DitHostWeights DitHostWeights::Random(const DitShape& shape, std::uint32_t seed, float scale) {
+DitHostWeights DitHostWeights::Random(const DitShape& shape, std::uint32_t seed, float scale,
+                                      const DitFfnExtension& extension) {
     DitHostWeights w;
     w.shape = shape;
+    w.extension = extension;
     const std::size_t W = static_cast<std::size_t>(shape.width);
     Rng rng{seed * 0x9E3779B97F4A7C15ULL + 7};
     rng.fill(&w.stem.proj_in_w, W * static_cast<std::size_t>(shape.in_channels), scale);
@@ -236,7 +186,7 @@ DitHostWeights DitHostWeights::Random(const DitShape& shape, std::uint32_t seed,
     rng.fill(&w.stem.proj_out_w, static_cast<std::size_t>(shape.in_channels) * W, scale);
     rng.fill(&w.stem.proj_out_b, static_cast<std::size_t>(shape.in_channels), scale);
     // Blocks are generated deterministically per layer from (seed, layer).
-    w.load_block = [shape, seed, scale](int layer, DitBlockWeights* b, std::string*) {
+    w.load_block = [shape, seed, scale, extension](int layer, DitBlockWeights* b, std::string* err) {
         const std::size_t W = static_cast<std::size_t>(shape.width);
         const std::size_t D = static_cast<std::size_t>(shape.head_dim());
         const std::size_t C = static_cast<std::size_t>(shape.cross_dim);
@@ -253,13 +203,13 @@ DitHostWeights DitHostWeights::Random(const DitShape& shape, std::uint32_t seed,
         b->nq2.assign(D, 1.f); b->nk2.assign(D, 1.f);
         rng.fill(&b->ff1_w, M * W, scale); rng.fill(&b->ff1_b, M, scale);
         rng.fill(&b->ff2_w, W * M, scale); rng.fill(&b->ff2_b, W, scale);
-        if (shape.is_moe(layer)) {
-            rng.fill(&b->gate_w, static_cast<std::size_t>(shape.experts) * W, scale * 4.f);
-            b->experts.resize(static_cast<std::size_t>(shape.experts));
-            for (auto& x : b->experts) {
-                rng.fill(&x.ff1_w, M * W, scale); rng.fill(&x.ff1_b, M, scale);
-                rng.fill(&x.ff2_w, W * M, scale); rng.fill(&x.ff2_b, W, scale);
+        if (shape.is_extended(layer)) {
+            if (!extension.random || !extension.add) {
+                if (err) *err = "DiT: extended_layers without a feed-forward extension";
+                return false;
             }
+            b->extension = extension.random(
+                layer, [&rng](std::vector<float>* dst, std::size_t count, float s) { rng.fill(dst, count, s); }, scale);
         }
         if (shape.has_skip(layer)) {
             rng.fill(&b->skip_w, W * 2 * W, scale); rng.fill(&b->skip_b, W, scale);
@@ -334,7 +284,7 @@ bool dit_forward_cpu(const DitHostWeights& w, const float* x, int tokens, const 
         layer_norm(hidden.data(), b.norm3_w.data(), b.norm3_b.data(), N, W, s.norm_eps, normed.data());
         linear(normed.data(), N, b.ff1_w.data(), b.ff1_b.data(), s.mlp, W, mlp.data(), true);
         linear(mlp.data(), N, b.ff2_w.data(), b.ff2_b.data(), W, s.mlp, proj.data(), false);
-        if (s.is_moe(layer)) moe_add_cpu(s, b, normed.data(), N, proj.data());
+        if (s.is_extended(layer)) w.extension.add(b.extension.get(), normed.data(), N, proj.data());
         for (std::size_t i = 0; i < NW; ++i) hidden[i] += proj[i];
         if (layer <= s.skip_last_push()) skips.push_back(hidden);
         if (taps && std::find(options.tap_layers.begin(), options.tap_layers.end(), layer) != options.tap_layers.end())

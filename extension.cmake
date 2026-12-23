@@ -1,15 +1,13 @@
-# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2, Hunyuan3D-2.1 shape), mesh refinement (Hi3D, Direct3D-V3)
-# and print preparation (watertight single body, STL / print GLB) as a gufo library extension.
+# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2), mesh refinement (Hi3D, Direct3D-V3), rigging (UniRig)
+# and print preparation (watertight single body, STL / print GLB) as object_generation providers of
+# Gufo's experimental media capability (`gufo serve object-generation`, POST /v1/3d/generations).
 #
-# Library kind: gufo's extension API has no 3D capability yet ("extensions cannot invent kinds"),
-# so this extension provides the model libraries and their CPU tests; the HTTP service
-# (`gufo serve objekt`, POST /v1/3d/generations) lives in the host and links these targets
-# (see host/README.md). Sources keep their gufo-studio-windows paths (src/models/..., src/core/mesh)
-# under this repository's root, which gufo puts first on the include path.
+# Sources keep their paths (src/models/..., src/core/mesh) under this repository's root, which gufo
+# puts first on the include path. The CPU libraries, probes and tests build without HIP; the HIP
+# runners use the Qwen-Image BF16 runtime vendored under src/models/gufo3d/qi.
 #
-# Stage 1 (this file): the CPU libraries, the stub runners for builds without HIP and the CPU tests.
-# The HIP runners (DINOv2/v3, DiT, VAE, sparse decoders on the Qwen-Image BF16 runtime; Hi3D on
-# HIP + rocBLAS/hipBLASLt) follow once the Qwen-Image runtime is vendored (host/README.md).
+# The libraries another extension may build on are exported as gufo::gufo3d_<name> at the end
+# (the companion package gufo3d_hunyuan lists "gufo3d" in its depends and links them).
 # Written with AI assistance (Claude Code).
 
 find_package(OpenMP)
@@ -142,32 +140,6 @@ gufo_extension_target(
 gufo3d_public_root(gufo3d_hi3d_cpu)
 gufo3d_use_openmp(gufo3d_hi3d_cpu)
 
-# Hunyuan3D-2.1 shape CPU side (preprocessing, floater removal) on the TripoSG classes.
-gufo_extension_target(
-  NAME gufo3d_hunyuan3d_cpu
-  SOURCES
-    src/models/hunyuan3d/preprocess.cpp
-    src/models/hunyuan3d/mesh_clean.cpp
-  LINK_LIBRARIES
-    gufo3d_triposg_cpu
-    gufo_ext_runtime
-)
-gufo3d_public_root(gufo3d_hunyuan3d_cpu)
-
-# Hunyuan3D-2mv (multi-view shape) CPU side: converted-file info, FP32 references of the DINOv2-giant
-# view encoder and the Flux-like DiT; preprocessing and the VAE decoder come from hunyuan3d / triposg.
-gufo_extension_target(
-  NAME gufo3d_hunyuan3d_mv_cpu
-  SOURCES
-    src/models/hunyuan3d_mv/model_cpu.cpp
-  LINK_LIBRARIES
-    gufo3d_hunyuan3d_cpu
-    gufo3d_triposg_cpu
-    gufo_ext_runtime
-)
-gufo3d_public_root(gufo3d_hunyuan3d_mv_cpu)
-gufo3d_use_openmp(gufo3d_hunyuan3d_mv_cpu)
-
 # Direct3D-V3 CPU side: stage configs, voxelisation into 8^3 SDF patches, window partitions,
 # RoPE tables, sparse marching cubes, hole filling, image preprocessing and the cascade.
 gufo_extension_target(
@@ -207,22 +179,6 @@ gufo_extension_target(
 gufo3d_public_root(gufo3d_unirig_cpu)
 gufo3d_use_openmp(gufo3d_unirig_cpu)
 
-# Hunyuan3D-2.1 Paint CPU side: UV unwrap (xatlas), the MeshRender port (rasteriser, normal / position
-# maps, view selection, back projection, bake, vertex + Navier-Stokes inpaint), PIL / OpenCV ports, voxel
-# indices and RoPE tables of the multiview attention.
-gufo_extension_target(
-  NAME gufo3d_hy3dpaint_cpu
-  SOURCES
-    src/models/hy3dpaint/image_ops.cpp
-    src/models/hy3dpaint/render.cpp
-    src/models/hy3dpaint/cv_ports.cpp
-  LINK_LIBRARIES
-    gufo3d_xatlas
-    gufo_ext_runtime
-)
-gufo3d_public_root(gufo3d_hy3dpaint_cpu)
-gufo3d_use_openmp(gufo3d_hy3dpaint_cpu)
-
 # Server runners without a GPU: each CreateObjektRunner reports the missing HIP build.
 gufo_extension_target(
   NAME gufo3d_runner_stubs
@@ -230,11 +186,8 @@ gufo_extension_target(
     src/models/triposg/runner_stub.cpp
     src/models/trellis2/runner_stub.cpp
     src/models/hi3d/runner_stub.cpp
-    src/models/hunyuan3d/runner_stub.cpp
-    src/models/hunyuan3d_mv/runner_stub.cpp
     src/models/direct3d_v3/runner_stub.cpp
     src/models/unirig/runner_stub.cpp
-    src/models/hy3dpaint/runner_stub.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print
     gufo3d_direct3d_v3_cpu
@@ -244,7 +197,7 @@ gufo_extension_target(
 gufo3d_public_root(gufo3d_runner_stubs)
 
 # CPU tests without weights (ctest -L gufo3d). The *_dump_test targets compare against PyTorch
-# dumps (env HI3D_DUMP_DIR / HUNYUAN3D_DUMP_DIR ...), take minutes and up to ~3 GB RAM, so they
+# dumps (env HI3D_DUMP_DIR), take minutes and up to ~3 GB RAM, so they
 # are built only on request and not registered with ctest.
 function(gufo3d_test name source library)
   gufo_extension_target(
@@ -277,19 +230,11 @@ foreach(name sparse_conv scheduler flow_sampler cascade model_description dinov3
 endforeach()
 gufo3d_test(gufo3d_hi3d_cpu_test tests/models/hi3d/hi3d_cpu_test.cpp gufo3d_hi3d_cpu)
 gufo3d_test(gufo3d_hi3d_dump_test tests/models/hi3d/hi3d_dump_test.cpp gufo3d_hi3d_cpu)
-gufo3d_test(gufo3d_hunyuan3d_cpu_test tests/models/hunyuan3d/hunyuan3d_cpu_test.cpp gufo3d_hunyuan3d_cpu)
-gufo3d_test(gufo3d_hunyuan3d_dump_test tests/models/hunyuan3d/hunyuan3d_dump_test.cpp gufo3d_hunyuan3d_cpu)
-gufo3d_test(gufo3d_hunyuan3d_mv_cpu_test tests/models/hunyuan3d_mv/hunyuan3d_mv_cpu_test.cpp gufo3d_hunyuan3d_mv_cpu)
-if(TARGET gufo3d_hunyuan3d_mv_cpu_test)
-  target_compile_definitions(gufo3d_hunyuan3d_mv_cpu_test PRIVATE
-    HY3DMV_TEST_DATA="${GUFO_EXTENSION_BUILD_ROOT}/tests/models/hunyuan3d_mv/data")
-endif()
 gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu_test.cpp gufo3d_direct3d_v3_cpu)
 gufo3d_test(gufo3d_unirig_cpu_test tests/models/unirig/unirig_cpu_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_unirig_glb_malformed_test tests/models/unirig/glb_malformed_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_unirig_head_region_test tests/models/unirig/head_region_test.cpp gufo3d_unirig_cpu)
 gufo3d_test(gufo3d_unirig_skeleton_check_test tests/models/unirig/skeleton_check_test.cpp gufo3d_unirig_cpu)
-gufo3d_test(gufo3d_hy3dpaint_fill_test tests/models/hy3dpaint/fill_test.cpp gufo3d_hy3dpaint_cpu)
 
 # ---------------------------------------------------------------------------------------------
 # HIP. External extensions may not include gufo's private tree, so the Qwen-Image BF16 runtime
@@ -386,26 +331,6 @@ gufo3d_hip_model(gufo3d_unirig
   HIP_SOURCES src/models/unirig/net.hip
   LINK_LIBRARIES gufo3d_unirig_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
-gufo3d_hip_model(gufo3d_hy3dpaint
-  DEFINE GUFO_HY3DPAINT_HIP GUFO_HI3D_HIP
-  SOURCES src/models/hy3dpaint/weights.cpp src/models/hy3dpaint/vae.cpp src/models/hy3dpaint/unet.cpp
-          src/models/hy3dpaint/dino.cpp src/models/hy3dpaint/esrgan.cpp src/models/hy3dpaint/pipeline.cpp
-          src/models/hy3dpaint/runner.cpp
-  HIP_SOURCES src/models/hy3dpaint/ops.hip
-  LINK_LIBRARIES gufo3d_hy3dpaint_cpu gufo3d_hi3d gufo3d_unirig_cpu gufo3d_trellis2_cpu gufo3d_triposg_cpu gufo_ext_runtime
-                 gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
-  HIP_OPTIONS -O3)
-gufo3d_hip_model(gufo3d_hunyuan3d
-  DEFINE GUFO_HUNYUAN3D_HIP GUFO_TRIPOSG_HIP
-  SOURCES src/models/hunyuan3d/pipeline.cpp src/models/hunyuan3d/runner.cpp
-  LINK_LIBRARIES gufo3d_hunyuan3d_cpu gufo3d_triposg gufo_ext_runtime gufo_ext_hip hip::host)
-gufo3d_hip_model(gufo3d_hunyuan3d_mv
-  DEFINE GUFO_HUNYUAN3D_MV_HIP GUFO_TRIPOSG_HIP
-  SOURCES src/models/hunyuan3d_mv/pipeline.cpp src/models/hunyuan3d_mv/runner.cpp
-  HIP_SOURCES src/models/hunyuan3d_mv/networks.hip
-  LINK_LIBRARIES gufo3d_hunyuan3d_mv_cpu gufo3d_hunyuan3d_cpu gufo3d_triposg gufo3d_qi_hip gufo_ext_runtime gufo_ext_hip hip::host
-  HIP_OPTIONS -O3 -ffp-contract=off)
-
 # object_generation providers (Gufo's experimental 3D capability, `gufo serve object-generation`,
 # POST /v1/3d/generations). gufo3d_provider is the registration target: probes, request checks,
 # the result encoding and the print step, all CPU. gufo3d_provider_hip adds the runner factories.
@@ -425,8 +350,8 @@ gufo3d_public_root(gufo3d_provider)
 gufo_extension_target(
   NAME gufo3d_provider_hip
   SOURCES src/provider/provider_hip.cpp
-  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hunyuan3d gufo3d_hunyuan3d_mv gufo3d_hi3d gufo3d_direct3d_v3
-                 gufo3d_unirig gufo3d_hy3dpaint gufo_ext_runtime gufo_ext_hip hip::host
+  LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hi3d gufo3d_direct3d_v3
+                 gufo3d_unirig gufo_ext_runtime gufo_ext_hip hip::host
 )
 if(TARGET gufo3d_provider_hip)
   target_compile_definitions(gufo3d_provider_hip PRIVATE ENGINE_ENABLE_HIP=1)
@@ -439,11 +364,8 @@ gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_prov
 # GPU checks (weights, minutes of GPU): built on request, run in a GPU pause
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"
-             "gufo3d_hunyuan3d_gpu_test;tests/models/hunyuan3d/hunyuan3d_gpu_test.cpp;gufo3d_hunyuan3d"
-             "gufo3d_hunyuan3d_mv_gpu_test;tests/models/hunyuan3d_mv/hunyuan3d_mv_gpu_test.cpp;gufo3d_hunyuan3d_mv"
              "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3"
-             "gufo3d_unirig_gpu_test;tests/models/unirig/unirig_gpu_test.cpp;gufo3d_unirig"
-             "gufo3d_hy3dpaint_gpu_test;tests/models/hy3dpaint/hy3dpaint_gpu_test.cpp;gufo3d_hy3dpaint")
+             "gufo3d_unirig_gpu_test;tests/models/unirig/unirig_gpu_test.cpp;gufo3d_unirig")
   list(GET pair 0 name)
   list(GET pair 1 source)
   list(GET pair 2 library)
@@ -458,9 +380,13 @@ foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi
   endif()
 endforeach()
 
-if(TARGET gufo3d_hunyuan3d_mv_gpu_test)
-  target_compile_definitions(gufo3d_hunyuan3d_mv_gpu_test PRIVATE
-    HY3DMV_TEST_DATA="${GUFO_EXTENSION_BUILD_ROOT}/tests/models/hunyuan3d_mv/data")
+# Libraries another extension may link as gufo::<name> when it lists "gufo3d" in `depends`
+# (hosts without gufo_extension_export simply have no dependents).
+if(COMMAND gufo_extension_export)
+  foreach(name gufo3d_mesh_print gufo3d_xatlas gufo3d_triposg_cpu gufo3d_trellis2_cpu gufo3d_unirig_cpu
+               gufo3d_qi_hip gufo3d_triposg gufo3d_hi3d gufo3d_provider)
+    gufo_extension_export(TARGET ${name} NAME ${name})
+  endforeach()
 endif()
 
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/NOTICE"
