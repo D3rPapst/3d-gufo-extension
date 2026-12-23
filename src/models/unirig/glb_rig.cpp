@@ -9,6 +9,8 @@
 
 #include <gufo/ext/json.hpp>
 
+#include "src/core/mesh/glb_checked.hpp"
+
 namespace gufo::unirig {
 namespace {
 
@@ -41,11 +43,11 @@ Mat local_matrix(const Value& node) {
         return r;
     }
     double t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, s[3] = {1, 1, 1};
-    if (const Value* v = node.find("translation"); v && v->size() == 3)
+    if (const Value* v = node.find("translation"); v && v->is_array() && v->size() == 3)
         for (int i = 0; i < 3; ++i) t[i] = num(v->items()[i]);
-    if (const Value* v = node.find("rotation"); v && v->size() == 4)
+    if (const Value* v = node.find("rotation"); v && v->is_array() && v->size() == 4)
         for (int i = 0; i < 4; ++i) q[i] = num(v->items()[i]);
-    if (const Value* v = node.find("scale"); v && v->size() == 3)
+    if (const Value* v = node.find("scale"); v && v->is_array() && v->size() == 3)
         for (int i = 0; i < 3; ++i) s[i] = num(v->items()[i]);
     const double x = q[0], y = q[1], z = q[2], w = q[3];
     const double R[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
@@ -87,136 +89,124 @@ bool invert(const Mat& m, Mat* out) {
     return true;
 }
 
-std::uint32_t u32(const std::uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (std::uint32_t(p[3]) << 24); }
-
-struct View {
-    const std::uint8_t* data = nullptr;
-    std::size_t size = 0, stride = 0;
-};
-
-// accessor -> element pointer view (byte offset applied), component type, count, type width
-bool accessor(const Value& root, const std::vector<std::uint8_t>& bin, int index, View* v, int* comp, std::size_t* count,
-              int* width, std::string* error) {
-    const Value* accs = root.find("accessors");
-    if (!accs || index < 0 || std::size_t(index) >= accs->size()) {
-        *error = "accessor " + std::to_string(index) + " missing";
-        return false;
-    }
-    const Value& a = accs->items()[index];
-    if (a.find("sparse")) {
-        *error = "sparse accessors are not supported";
-        return false;
-    }
-    const Value* bvi = a.find("bufferView");
-    if (!bvi) {
-        *error = "accessor without bufferView";
-        return false;
-    }
-    const Value& bv = root.find("bufferViews")->items()[std::size_t(bvi->as_double())];
-    if (const Value* b = bv.find("buffer"); b && b->as_double() != 0) {
-        *error = "only the GLB's own buffer is supported";
-        return false;
-    }
-    *comp = int(a.find("componentType")->as_double());
-    *count = std::size_t(a.find("count")->as_double());
-    const std::string type = a.member_str("type");
-    *width = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : 0;
-    const int csize = (*comp == 5120 || *comp == 5121) ? 1 : (*comp == 5122 || *comp == 5123) ? 2 : 4;
-    const std::size_t off = std::size_t((bv.find("byteOffset") ? bv.find("byteOffset")->as_double() : 0) +
-                                        (a.find("byteOffset") ? a.find("byteOffset")->as_double() : 0));
-    const std::size_t stride = bv.find("byteStride") ? std::size_t(bv.find("byteStride")->as_double()) : std::size_t(csize * *width);
-    const std::size_t need = *count ? off + stride * (*count - 1) + std::size_t(csize * *width) : off;
-    if (need > bin.size()) {
-        *error = "accessor " + std::to_string(index) + " runs past the binary chunk";
-        return false;
-    }
-    v->data = bin.data() + off;
-    v->stride = stride;
-    v->size = *count;
-    return true;
-}
+constexpr std::size_t kMaxWarnings = 64;
 
 }  // namespace
 
 bool read_glb_meshes(std::span<const std::uint8_t> g, GlbMeshes* out, std::string* error) {
+    namespace glb = gufo::mesh::glb;
     auto fail = [&](const std::string& e) {
         if (error) *error = e;
         return false;
     };
-    if (g.size() < 20 || std::memcmp(g.data(), "glTF", 4) != 0) return fail("not a binary glTF (GLB)");
-    std::size_t pos = 12;
-    while (pos + 8 <= g.size()) {
-        const std::uint32_t len = u32(&g[pos]), type = u32(&g[pos + 4]);
-        if (pos + 8 + len > g.size()) return fail("GLB chunk runs past the end");
-        if (type == 0x4E4F534A) out->json.assign(g.begin() + pos + 8, g.begin() + pos + 8 + len);
-        else if (type == 0x004E4942) out->bin.assign(g.begin() + pos + 8, g.begin() + pos + 8 + len);
-        pos += 8 + ((len + 3) & ~3u);
-    }
-    if (out->json.empty()) return fail("GLB without JSON chunk");
+    auto warn = [&](const std::string& w) {
+        if (out->warnings.size() < kMaxWarnings) out->warnings.push_back(w);
+    };
+    // The file comes from the request: container, indices and byte ranges are checked (glb_checked.hpp).
+    glb::Chunks chunks;
+    std::string err;
+    if (!glb::split(g, &chunks, &err)) return fail(err);
+    out->json.assign(chunks.json.begin(), chunks.json.end());
+    out->bin.assign(chunks.bin.begin(), chunks.bin.end());
     Value root;
     try {
         root = json::parse(std::string(out->json.begin(), out->json.end()));
     } catch (const std::exception& e) {
         return fail(std::string("GLB JSON: ") + e.what());
     }
-    const Value* nodes = root.find("nodes");
-    const Value* meshes = root.find("meshes");
+    const Value* nodes = glb::array_member(root, "nodes");
+    const Value* meshes = glb::array_member(root, "meshes");
     if (!nodes || !meshes) return fail("GLB has no nodes / meshes");
-    std::vector<int> roots;
-    if (const Value* scenes = root.find("scenes"); scenes && scenes->size() > 0) {
-        const int s = root.find("scene") ? int(root.find("scene")->as_double()) : 0;
-        if (const Value* sn = scenes->items()[std::size_t(s)].find("nodes"))
-            for (const Value& n : sn->items()) roots.push_back(int(n.as_double()));
+    const std::size_t node_count = nodes->size();
+    if (node_count > glb::kMaxNodes) return fail("GLB has more than " + std::to_string(glb::kMaxNodes) + " nodes");
+    // glTF node graphs are strict trees: a node that is queued a second time (cycle, shared child,
+    // repeated root) ends the read, so the walk visits every node at most once.
+    std::vector<char> queued(node_count, 0);
+    std::vector<std::size_t> roots;
+    const Value* scenes = glb::array_member(root, "scenes");
+    if (scenes && scenes->size() > 0) {
+        std::size_t s = 0;
+        if (const Value* sv = root.find("scene"); sv && !glb::index_of(*sv, scenes->size(), &s))
+            return fail("scene index out of range");
+        if (const Value* sn = scenes->items()[s].find("nodes")) {
+            if (!sn->is_array()) return fail("scene nodes is not an array");
+            for (const Value& n : sn->items()) {
+                std::size_t i = 0;
+                if (!glb::index_of(n, node_count, &i)) return fail("bad node index");
+                roots.push_back(i);
+            }
+        }
     } else {
-        std::vector<char> child(nodes->size(), 0);
+        std::vector<char> child(node_count, 0);
         for (const Value& n : nodes->items())
-            if (const Value* c = n.find("children"))
-                for (const Value& k : c->items()) child[std::size_t(k.as_double())] = 1;
-        for (std::size_t i = 0; i < nodes->size(); ++i)
-            if (!child[i]) roots.push_back(int(i));
+            if (const Value* c = n.find("children")) {
+                if (!c->is_array()) return fail("node children is not an array");
+                for (const Value& k : c->items()) {
+                    std::size_t i = 0;
+                    if (!glb::index_of(k, node_count, &i)) return fail("bad node index");
+                    child[i] = 1;
+                }
+            }
+        for (std::size_t i = 0; i < node_count; ++i)
+            if (!child[i]) roots.push_back(i);
     }
-    std::set<int> used_mesh;
-    std::string err;
-    std::vector<std::pair<int, Mat>> stack;
-    for (auto it = roots.rbegin(); it != roots.rend(); ++it) stack.push_back({*it, identity()});
-    int guard = 0;
+    auto reached_twice = [&](std::size_t i) {
+        return fail("GLB node " + std::to_string(i) + " is reached more than once (cycle or shared node)");
+    };
+    std::set<std::size_t> used_mesh;
+    std::vector<std::pair<std::size_t, Mat>> stack;
+    for (auto it = roots.rbegin(); it != roots.rend(); ++it) {
+        if (queued[*it]) return reached_twice(*it);
+        queued[*it] = 1;
+        stack.push_back({*it, identity()});
+    }
+    std::size_t index_total = 0;
     while (!stack.empty()) {
-        if (++guard > 1000000) return fail("GLB node graph too deep");
         auto [ni, parent] = stack.back();
         stack.pop_back();
-        if (ni < 0 || std::size_t(ni) >= nodes->size()) return fail("bad node index");
-        const Value& node = nodes->items()[std::size_t(ni)];
+        const Value& node = nodes->items()[ni];
         const Mat world = mul(parent, local_matrix(node));
-        if (const Value* c = node.find("children"))
-            for (auto k = c->items().rbegin(); k != c->items().rend(); ++k) stack.push_back({int(k->as_double()), world});
+        if (const Value* c = node.find("children")) {
+            if (!c->is_array()) return fail("node children is not an array");
+            for (auto k = c->items().rbegin(); k != c->items().rend(); ++k) {
+                std::size_t i = 0;
+                if (!glb::index_of(*k, node_count, &i)) return fail("bad node index");
+                if (queued[i]) return reached_twice(i);
+                queued[i] = 1;
+                stack.push_back({i, world});
+            }
+        }
         const Value* mi = node.find("mesh");
         if (!mi) continue;
-        const int mesh = int(mi->as_double());
+        std::size_t mesh = 0;
+        if (!glb::index_of(*mi, meshes->size(), &mesh)) return fail("mesh index out of range");
         if (used_mesh.count(mesh)) {
-            out->warnings.push_back("mesh " + std::to_string(mesh) + " is instanced more than once; only the first instance is rigged");
+            warn("mesh " + std::to_string(mesh) + " is instanced more than once; only the first instance is rigged");
             continue;
         }
         used_mesh.insert(mesh);
-        const Value* prims = meshes->items()[std::size_t(mesh)].find("primitives");
+        const Value* prims = glb::array_member(meshes->items()[mesh], "primitives");
         if (!prims) continue;
         for (std::size_t p = 0; p < prims->size(); ++p) {
             const Value& pr = prims->items()[p];
-            const int mode = pr.find("mode") ? int(pr.find("mode")->as_double()) : 4;
+            std::uint64_t mode = 4;
+            if (!glb::optional_whole(pr, "mode", 4, &mode)) return fail("bad primitive mode");
             if (mode != 4) {
-                out->warnings.push_back("primitive with mode " + std::to_string(mode) + " skipped");
+                warn("primitive with mode " + std::to_string(mode) + " skipped");
                 continue;
             }
             const Value* attrs = pr.find("attributes");
             const Value* pa = attrs ? attrs->find("POSITION") : nullptr;
             if (!pa) continue;
-            View v;
-            int comp = 0, width = 0;
-            std::size_t count = 0;
-            if (!accessor(root, out->bin, int(pa->as_double()), &v, &comp, &count, &width, &err)) return fail(err);
-            if (comp != 5126 || width != 3) return fail("POSITION must be FLOAT VEC3");
+            glb::Accessor v;
+            if (!glb::accessor(root, out->bin, *pa, glb::kMaxVertices, &v, &err)) return fail(err);
+            if (v.component != 5126 || v.width != 3) return fail("POSITION must be FLOAT VEC3");
+            const std::size_t count = v.count;
+            if (count > glb::kMaxVertices - out->positions.size())
+                return fail("the GLB holds more than " + std::to_string(glb::kMaxVertices) + " vertices");
             GlbPrimitive gp;
-            gp.node = ni;
-            gp.mesh = mesh;
+            gp.node = int(ni);
+            gp.mesh = int(mesh);
             gp.primitive = int(p);
             gp.first = out->positions.size();
             gp.count = count;
@@ -225,29 +215,38 @@ bool read_glb_meshes(std::span<const std::uint8_t> g, GlbMeshes* out, std::strin
                 float q[3];
                 std::memcpy(q, v.data + i * v.stride, 12);
                 Vec3 w;
-                for (int r = 0; r < 3; ++r)
-                    w[r] = static_cast<float>(world[r] * q[0] + world[4 + r] * q[1] + world[8 + r] * q[2] + world[12 + r]);
+                for (int r = 0; r < 3; ++r) {
+                    const double d = world[r] * q[0] + world[4 + r] * q[1] + world[8 + r] * q[2] + world[12 + r];
+                    if (!glb::coordinate_ok(d)) return fail("POSITION holds a non-finite or oversized coordinate");
+                    w[r] = static_cast<float>(d);
+                }
                 out->positions.push_back(w);
             }
-            std::vector<std::uint32_t> idx;
+            auto face = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+                if (a >= count || b >= count || c >= count) return false;
+                out->faces.push_back(Face{std::int32_t(gp.first + a), std::int32_t(gp.first + b), std::int32_t(gp.first + c)});
+                return true;
+            };
             if (const Value* ia = pr.find("indices")) {
-                View iv;
-                int ic = 0, iw = 0;
-                std::size_t n = 0;
-                if (!accessor(root, out->bin, int(ia->as_double()), &iv, &ic, &n, &iw, &err)) return fail(err);
-                idx.resize(n);
-                for (std::size_t i = 0; i < n; ++i) {
+                glb::Accessor iv;
+                if (!glb::accessor(root, out->bin, *ia, glb::kMaxIndices, &iv, &err)) return fail(err);
+                if (iv.width != 1 || (iv.component != 5121 && iv.component != 5123 && iv.component != 5125))
+                    return fail("indices must be UNSIGNED_BYTE, UNSIGNED_SHORT or UNSIGNED_INT SCALAR");
+                if (iv.count > glb::kMaxIndices - index_total)
+                    return fail("the GLB holds more than " + std::to_string(glb::kMaxIndices) + " indices");
+                index_total += iv.count;
+                auto at = [&](std::size_t i) -> std::uint32_t {
                     const std::uint8_t* e = iv.data + i * iv.stride;
-                    idx[i] = ic == 5121 ? e[0] : ic == 5123 ? std::uint32_t(e[0] | (e[1] << 8)) : u32(e);
-                }
+                    return iv.component == 5121 ? e[0] : iv.component == 5123 ? std::uint32_t(e[0] | (e[1] << 8)) : glb::le32(e);
+                };
+                for (std::size_t i = 0; i + 2 < iv.count; i += 3)
+                    if (!face(at(i), at(i + 1), at(i + 2))) return fail("index out of range");
             } else {
-                idx.resize(count);
-                for (std::size_t i = 0; i < count; ++i) idx[i] = std::uint32_t(i);
-            }
-            for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
-                if (idx[i] >= count || idx[i + 1] >= count || idx[i + 2] >= count) return fail("index out of range");
-                out->faces.push_back(Face{std::int32_t(gp.first + idx[i]), std::int32_t(gp.first + idx[i + 1]),
-                                          std::int32_t(gp.first + idx[i + 2])});
+                if (count > glb::kMaxIndices - index_total)
+                    return fail("the GLB holds more than " + std::to_string(glb::kMaxIndices) + " indices");
+                index_total += count;
+                for (std::size_t i = 0; i + 2 < count; i += 3)
+                    face(std::uint32_t(i), std::uint32_t(i + 1), std::uint32_t(i + 2));
             }
             out->primitives.push_back(gp);
         }
@@ -267,6 +266,28 @@ bool write_rigged_glb(const GlbMeshes& in, const std::vector<RigBone>& bones,
         if (error) *error = e.what();
         return false;
     }
+    // `in` normally comes from read_glb_meshes; the references it holds are checked again, so a
+    // GlbMeshes that does not match its JSON gives an error instead of an out-of-range access.
+    auto fail = [&](const char* what) {
+        if (error) *error = what;
+        return false;
+    };
+    namespace checked = gufo::mesh::glb;   // `glb` is the output parameter here
+    const Value* in_nodes = checked::array_member(root, "nodes");
+    const Value* in_meshes = checked::array_member(root, "meshes");
+    if (!in_nodes || !in_meshes) return fail("GLB has no nodes / meshes");
+    if (joints.size() < in.positions.size() || weights.size() < in.positions.size())
+        return fail("joints / weights do not cover every position");
+    for (const RigBone& b : bones)
+        if (b.parent >= int(bones.size())) return fail("bone parent out of range");
+    for (const GlbPrimitive& p : in.primitives) {
+        if (p.node < 0 || std::size_t(p.node) >= in_nodes->size() || p.mesh < 0 || std::size_t(p.mesh) >= in_meshes->size() ||
+            p.primitive < 0 || p.first > in.positions.size() || p.count > in.positions.size() - p.first)
+            return fail("primitive does not match the GLB");
+        const Value* prims = checked::array_member(in_meshes->items()[std::size_t(p.mesh)], "primitives");
+        if (!prims || std::size_t(p.primitive) >= prims->size() || !prims->items()[std::size_t(p.primitive)].is_object())
+            return fail("primitive does not match the GLB");
+    }
     std::vector<std::uint8_t> bin = in.bin;
     auto align4 = [&] {
         while (bin.size() % 4) bin.push_back(0);
@@ -275,14 +296,27 @@ bool write_rigged_glb(const GlbMeshes& in, const std::vector<RigBone>& bones,
     if (!root.find("accessors")) root["accessors"] = Value::array();
     if (!root.find("skins")) root["skins"] = Value::array();
     // every top-level key exists before references into the root object are taken (no reallocation later)
-    if (!root.find("scenes")) {
+    if (const Value* sc = checked::array_member(root, "scenes"); !sc || sc->size() == 0) {
+        // No scene in the input: the reader took every node without a parent as a root. The new scene
+        // lists the same nodes, so the meshes stay in it next to the armature.
         Value s = Value::object();
         s["nodes"] = Value::array();
+        const Value* ns = checked::array_member(root, "nodes");   // looked up again: keys were added above
+        std::vector<char> child(ns->size(), 0);
+        for (const Value& n : ns->items())
+            if (const Value* c = checked::array_member(n, "children"))
+                for (const Value& k : c->items())
+                    if (std::size_t i = 0; checked::index_of(k, child.size(), &i)) child[i] = 1;
+        for (std::size_t i = 0; i < child.size(); ++i)
+            if (!child[i]) s["nodes"].push_back(static_cast<double>(i));
         root["scenes"] = Value::array();
         root["scenes"].push_back(std::move(s));
+        root["scene"] = 0;
     }
     if (!root.find("scene")) root["scene"] = 0;
-    if (!root.find("buffers") || root["buffers"].size() == 0) {
+    std::size_t scene_index = 0;
+    if (!checked::index_of(*root.find("scene"), root["scenes"].size(), &scene_index)) return fail("scene index out of range");
+    if (!checked::array_member(root, "buffers") || root["buffers"].size() == 0) {
         root["buffers"] = Value::array();
         root["buffers"].push_back(Value::object());
     }
@@ -331,16 +365,8 @@ bool write_rigged_glb(const GlbMeshes& in, const std::vector<RigBone>& bones,
     }
     // armature roots into the scene
     {
-        if (!root.find("scenes")) {
-            Value s = Value::object();
-            s["nodes"] = Value::array();
-            root["scenes"] = Value::array();
-            root["scenes"].push_back(std::move(s));
-            root["scene"] = 0;
-        }
-        const int s = root.find("scene") ? int(root.find("scene")->as_double()) : 0;
-        Value& sc = mut(root["scenes"].items()[std::size_t(s)]);
-        if (!sc.find("nodes")) sc["nodes"] = Value::array();
+        Value& sc = mut(root["scenes"].items()[scene_index]);
+        if (!checked::array_member(sc, "nodes")) sc["nodes"] = Value::array();
         for (int j = 0; j < J; ++j)
             if (bones[j].parent < 0) sc["nodes"].push_back(base + j);
     }
@@ -388,13 +414,11 @@ bool write_rigged_glb(const GlbMeshes& in, const std::vector<RigBone>& bones,
         attrs["WEIGHTS_0"] = aw;
     }
     align4();
-    if (!root.find("buffers") || root["buffers"].size() == 0) {
-        root["buffers"] = Value::array();
-        root["buffers"].push_back(Value::object());
-    }
     mut(root["buffers"].items()[0])["byteLength"] = static_cast<double>(bin.size());
     std::string text = root.dump();
     while (text.size() % 4) text.push_back(' ');
+    if (text.size() > 0xFFFFFFFFull || bin.size() > 0xFFFFFFFFull || 28ull + text.size() + bin.size() > 0xFFFFFFFFull)
+        return fail("the rigged GLB would exceed 4 GB");
     glb->clear();
     auto put32 = [&](std::uint32_t x) {
         for (int k = 0; k < 4; ++k) glb->push_back(std::uint8_t(x >> (8 * k)));
