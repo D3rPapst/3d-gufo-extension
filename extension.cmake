@@ -191,6 +191,8 @@ endfunction()
 
 gufo3d_test(gufo3d_mesh_print_ready_test tests/core/mesh_print_ready_test.cpp gufo3d_mesh_print)
 gufo3d_test(gufo3d_alpha_islands_test tests/core/alpha_islands_test.cpp gufo3d_mesh_print)
+# Broken and mutated GLB files against the readers (request input: gufo.mesh).
+gufo3d_test(gufo3d_mesh_glb_malformed_test tests/core/glb_malformed_test.cpp "gufo3d_trellis2_cpu;gufo3d_mesh_print")
 foreach(name marching_cubes glb_writer preprocess dinov2_cpu dinov2_positions dit_cpu vae_cpu sdf_grid thin_sheet)
   gufo3d_test(gufo3d_triposg_${name}_test tests/models/triposg/${name}_test.cpp gufo3d_triposg_cpu)
 endforeach()
