@@ -27,7 +27,7 @@ struct GenerateOptions {
     bool keep_mesh = false;    // hand the exported mesh back in GenerateResult::mesh (print-ready step)
     bool remove_inner_parts = true;  // drop parts enclosed by the largest part before decimation (mesh_inner.hpp)
     // Experimental, not what the model was trained with (docs/models/triposg.md "Input size"):
-    int image_size = 224;      // DINOv2 input: 224 (the original's, 257 image tokens), 448 (1025) or 518 (1370)
+    int image_size = 224;      // DINOv2 input: 224 (the original's, 257 image tokens) or another multiple of 14 up to 518 (1370)
     int num_tokens = 2048;     // latent tokens: 2048 (the original's default) or 4096
 };
 

@@ -11,7 +11,8 @@
 
 namespace gufo::triposg {
 
-// Input sizes the pipeline accepts: 224 (the original's, default), 448 and 518 (experimental).
+// Input sizes the pipeline accepts: the multiples of the patch size 14 from 224 (the original's,
+// default) to 518 (the size of the trained table); all but 224 are experimental.
 bool valid_image_size(int size);
 
 // table: [1 + n_in * n_in, width] (CLS row first, patches row-major y, x) -> [1 + n_out * n_out, width].

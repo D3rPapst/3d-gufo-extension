@@ -139,8 +139,8 @@ void ResizeTest() {
     Expect(down[3 * 3] < 60 && down[4 * 3] > 195, "edge pixels lean to their side (" + std::to_string(down[3 * 3]) + "," + std::to_string(down[4 * 3]) + ")");
 }
 
-// gufo.image_size: the options for 448 / 518 keep the 256 -> 224 ratio, 224 is the default path
-// bit for bit, and the larger sizes give [3, size, size] of the same crop.
+// gufo.image_size: the options for the other sizes (multiples of 14 up to 518) keep the 256 -> 224
+// ratio, 224 is the default path bit for bit, and the larger sizes give [3, size, size] of the same crop.
 void ImageSizeTest() {
     const tp::PreprocessOptions d, a = tp::preprocess_options_for(224), b = tp::preprocess_options_for(448), c = tp::preprocess_options_for(518),
                                 z = tp::preprocess_options_for(0);
@@ -148,6 +148,13 @@ void ImageSizeTest() {
     Expect(z.resize_shortest == 256 && z.crop == 224, "0: the default options");
     Expect(b.resize_shortest == 512 && b.crop == 448, "448: resize 512, crop 448");
     Expect(c.resize_shortest == 592 && c.crop == 518, "518: resize 592, crop 518");
+    // resize = round(size * 256 / 224), crop = size.
+    const int pairs[][2] = {{238, 272}, {252, 288}, {266, 304}, {280, 320}, {308, 352}, {336, 384}, {392, 448}, {504, 576}};
+    for (const auto& p : pairs) {
+        const tp::PreprocessOptions o = tp::preprocess_options_for(p[0]);
+        Expect(o.resize_shortest == p[1] && o.crop == p[0] && o.padding_ratio == d.padding_ratio,
+               std::to_string(p[0]) + ": resize " + std::to_string(p[1]) + ", crop " + std::to_string(p[0]));
+    }
     const int w = 300, h = 200;
     auto img = Rgba(w, h, 0, 0, 0, 0);
     Paint(img, w, 40, 70, 140, 130, 200, 30, 30, 255);
@@ -159,7 +166,7 @@ void ImageSizeTest() {
     Expect(base.pixels == same.pixels && base.square == same.square, "image_size 224 is bit-identical to the default call");
     const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
     const float scale = static_cast<float>(0.00392156862745098);
-    for (int size : {448, 518}) {
+    for (int size : {252, 280, 336, 448, 518}) {
         Expect(tp::preprocess_rgba(img.data(), w, h, &big, &error, tp::preprocess_options_for(size)), "preprocess ok at " + std::to_string(size) + ": " + error);
         const std::size_t S = static_cast<std::size_t>(size);
         Expect(big.pixels.size() == 3 * S * S, "output [3," + std::to_string(size) + "," + std::to_string(size) + "]");

@@ -10,7 +10,7 @@ background remover (RMBG, non-commercial) is not needed and not included.
 wraps a `gufo serve objekt` worker as a job (see [server.md](../internal/server.md)).
 
 `POST /v1/3d/generations {model: "triposg", image, steps, guidance, seed, resolution 256|512|1024 (default since 2.2.32)|1536|2048,
-max_faces, gufo: {image_size 224|448|518, num_tokens 2048|4096} (experimental, see [Input size](#input-size-experimental))}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
+max_faces, gufo: {image_size 224|238|…|518 (multiples of 14), num_tokens 2048|4096} (experimental, see [Input size](#input-size-experimental))}` answers 202 with a job; `GET /v1/3d/generations/{id}` is the status,
 `.../content` the GLB, `.../preview` a three-view PNG. The router stores `model.glb`,
 `preview.png` and `response.json` in the job and reports the capability `image_to_3d`.
 `print_ready: true` (with `print_height_mm` for objects, or `print_eye_height_mm`) adds a
@@ -67,12 +67,16 @@ object at resolution 512 (12 Nov 2026).
 
 The original gives DINOv2 a 224 x 224 image (shortest edge 256, centre crop 224): 16 x 16 patches,
 257 image tokens. A whole figure then has hands about 25 pixels wide and fingers about 2 pixels
-thick; the model cannot see them and guesses. `gufo.image_size` (224 default, `448` or `518`) gives
-the same crop at a finer scale (resize 512 / 592, crop 448 / 518: 1025 / 1370 image tokens). The
-position table for 518 is the trained 37 x 37 table of DINOv2 (`dino.embeddings.position_embeddings`
-in the weights file), for 448 it is resampled from it exactly as transformers'
-`interpolate_pos_encoding` does (bicubic, A = -0.75, `scale_factor = 32.1 / 37`), the way the
-converter baked the 224 table. `gufo.num_tokens` (2048 default, `4096`) sets the number of latent
+thick; the model cannot see them and guesses. `gufo.image_size` (224 default, or any other multiple
+of the patch size 14 up to 518: 238, 252, …, 504, 518) gives the same crop at a finer scale: resize
+the shortest edge to round(size x 256 / 224), centre crop size, (size / 14)² + 1 image tokens (280:
+resize 320, 401 tokens; 336: 384, 577; 448: 512, 1025; 518: 592, 1370). Any other value is refused
+("multiple of 14 between 224 and 518"). The position table for 518 is the trained 37 x 37 table of
+DINOv2 (`dino.embeddings.position_embeddings` in the weights file), for every size in between it
+is resampled from it exactly as transformers' `interpolate_pos_encoding` does (bicubic, A = -0.75,
+`scale_factor = (n + 0.1) / 37` for n patches per side, e.g. `32.1 / 37` at 448), the way the
+converter baked the 224 table; 224 itself keeps the baked table (bit-identical to the default).
+The sizes in between exist to measure where finer hands start to cost the rest of the figure. `gufo.num_tokens` (2048 default, `4096`) sets the number of latent
 tokens.
 
 **Deliberate difference, untrained input size.** DINOv2 itself was trained at 518, but the

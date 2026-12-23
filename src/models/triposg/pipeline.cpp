@@ -186,7 +186,7 @@ bool dump_field(const SdfQuery& query, std::string* error) {
 
 }  // namespace
 
-// Conditioning size for measurements: GUFO_TRIPOSG_IMAGE_SIZE=224|448|518 and GUFO_TRIPOSG_TOKENS=2048|4096
+// Conditioning size for measurements: GUFO_TRIPOSG_IMAGE_SIZE=224|238|...|518 and GUFO_TRIPOSG_TOKENS=2048|4096
 // override the request (read on every request). Other values are an error, not a silent default.
 static bool conditioning_choice(const GenerateOptions& o, int* image_size, int* num_tokens, std::string* error) {
     *image_size = o.image_size;
@@ -194,7 +194,7 @@ static bool conditioning_choice(const GenerateOptions& o, int* image_size, int* 
     if (const char* e = std::getenv("GUFO_TRIPOSG_IMAGE_SIZE"); e && *e) *image_size = std::atoi(e);
     if (const char* e = std::getenv("GUFO_TRIPOSG_TOKENS"); e && *e) *num_tokens = std::atoi(e);
     if (!valid_image_size(*image_size)) {
-        if (error) *error = "triposg: image_size must be 224, 448 or 518 (got " + std::to_string(*image_size) + ")";
+        if (error) *error = "triposg: image_size must be a multiple of 14 between 224 and 518 (got " + std::to_string(*image_size) + ")";
         return false;
     }
     if (*num_tokens != 2048 && *num_tokens != 4096) {
