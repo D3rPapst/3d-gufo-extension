@@ -68,7 +68,7 @@ struct ObjektRequest {
     // GUFO_UNIRIG_FIX_HEAD_JOINT, else the default of the class (unirig::default_fix_head_joint: on for vroid).
     int rig_fix_head_joint = -1;
     // UniRig: weights of free bones in the wrong place go to the other bones (unirig::check_stray_bones): 1 on, 0 off,
-    // -1 = environment GUFO_UNIRIG_FIX_STRAY_BONES, else off.
+    // -1 = environment GUFO_UNIRIG_FIX_STRAY_BONES, else the default of the class (unirig::default_fix_stray_bones: on for vroid).
     int rig_fix_stray_bones = -1;
     // UniRig: grammar of a complete humanoid (22 body + 30 hand joints); only with a class that has a parts table.
     bool rig_full_hands = false;

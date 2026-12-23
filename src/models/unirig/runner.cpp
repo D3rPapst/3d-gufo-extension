@@ -60,7 +60,7 @@ public:
             return fallback;
         };
         o.fix_head_joint = flag(r.rig_fix_head_joint, "GUFO_UNIRIG_FIX_HEAD_JOINT", default_fix_head_joint(o.cls));
-        o.fix_stray_bones = flag(r.rig_fix_stray_bones, "GUFO_UNIRIG_FIX_STRAY_BONES", false);
+        o.fix_stray_bones = flag(r.rig_fix_stray_bones, "GUFO_UNIRIG_FIX_STRAY_BONES", default_fix_stray_bones(o.cls));
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);

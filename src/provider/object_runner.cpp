@@ -172,7 +172,7 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
     c.request_options.push_back(Option("fix_head_joint", OptionType::kBoolean,
                                        "true: a head joint the skeleton network put implausibly high (more than 30 % of the way from the neck joint to the crown; vroid) is moved down to 10 % before skinning. The check itself always runs and warns. Default: true for vroid"));
     c.request_options.push_back(Option("fix_stray_bones", OptionType::kBoolean,
-                                       "true: a free bone that hangs on the end of a limb but is the strongest bone of vertices far away (vroid) loses its weight to the other bones. The check itself always runs and warns. Default: false"));
+                                       "true: a free bone that hangs on the end of a limb but is the strongest bone of vertices far away (vroid) loses its weight to the other bones. The check itself always runs and warns. Default: true for vroid"));
     c.request_options.push_back(Option("full_hands", OptionType::kBoolean,
                                        "true: the skeleton grammar enforces the complete vroid humanoid, 22 body and 30 finger joints (five chains of three per hand). Only with skeleton_class vroid. Default: false"));
     return c;

@@ -44,8 +44,9 @@ HeadJointCheck check_head_joint(const Skeleton& sk, const std::vector<Vec3>& ver
 bool fix_head_joint(Skeleton* sk, const std::vector<Vec3>& verts, HeadJointCheck* check);
 
 // Free bones in the wrong place (skeletons with vroid names). The network may hang a free bone ("bone_<i>") on the
-// end of a limb, e.g. under a finger tip, and still make it the strongest bone of vertices far away (seen: 6 000
-// beard and chest vertices on a bone under J_Bip_R_Little3). Moving that limb then drags them.
+// end of a limb, e.g. under a finger tip, and still make it the strongest bone of vertices far away (seen: several
+// thousand vertices of the right chest and shoulder, and of the beard, on a bone under J_Bip_R_Little3). Moving
+// that limb then drags them.
 // A free bone is stray when its named ancestor is not on the chain hips ... head, at least kStrayMinVertices
 // vertices have it as their strongest bone, and their centre lies farther than kStrayMinDistance from that
 // ancestor and more than kStrayRatio times as far as from the nearest named joint. Free bones on the trunk and the

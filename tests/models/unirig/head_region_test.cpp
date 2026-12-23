@@ -647,6 +647,7 @@ int main(int argc, char** argv) {
     Expect(std::string(u::default_rigid_head_mode("vroid")) == "connected" && std::string(u::default_rigid_head_mode("articulationxl")) == "height",
            "default mode: connected for vroid, height otherwise");
     Expect(u::default_fix_head_joint("vroid") && !u::default_fix_head_joint("articulationxl"), "head joint fix: default on for vroid only");
+    Expect(u::default_fix_stray_bones("vroid") && !u::default_fix_stray_bones("articulationxl"), "stray bone fix: default on for vroid only");
 
     std::cout << (failures ? "FAILED" : "OK") << " (" << failures << " failures)\n";
     return failures ? 1 : 0;

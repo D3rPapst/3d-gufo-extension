@@ -31,7 +31,7 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 - `gufo.fix_head_joint` (boolean, default **on for `vroid`**; without the option the environment variable
   `GUFO_UNIRIG_FIX_HEAD_JOINT` = `1` / `0` of the worker decides): moves a head joint that the skeleton network put implausibly
   high down to the base of the skull, see "Head joint check" below. The check itself always runs and warns.
-- `gufo.fix_stray_bones` (boolean, default `false`; environment `GUFO_UNIRIG_FIX_STRAY_BONES` = `1` / `0`): a free bone
+- `gufo.fix_stray_bones` (boolean, default **on for `vroid`**; environment `GUFO_UNIRIG_FIX_STRAY_BONES` = `1` / `0`): a free bone
   in the wrong place loses its weights to the other bones, see "Free bones in the wrong place" below. The check itself
   always runs and warns.
 - `gufo.full_hands` (boolean, default `false`): only with `skeleton_class` `vroid`; any other class is rejected with
@@ -127,7 +127,8 @@ small; the check then stays silent.
 An addition to the original (deliberate difference), for skeletons with `vroid` names. After the named joints the
 network may write free bones (`bone_<i>`, the `spring` part). Usually they hang on the trunk or the head and carry
 hair, a coat or a skirt. On one figure a free bone hung on the right little finger tip (`J_Bip_R_Little3`) and was
-the strongest bone of 6 000 beard and chest vertices: moving that finger drags the beard. It was also the cause of a
+the strongest bone of several thousand vertices of the right chest and shoulder and of the lower beard: bending
+that finger pulls a strip out of the upper body. It was also the cause of a
 cut through the mouth in the first version of the rigid head mode `connected`: the bone counted as "far from the
 head", so the lower beard seeded the torso and the border ran straight under the moustache. Since then free bones
 seed nothing there.
@@ -143,8 +144,11 @@ joint, on sound hair and coat bones).
 
 With `gufo.fix_stray_bones` the weight of such a bone is removed from every vertex and the rest of each row is scaled
 back to its old sum, so the vertex follows the bones the network named next; a row that had nothing else goes to the
-named joint nearest to the vertex. The bone itself stays in the skeleton without weights. Default off: not checked on
-the GPU.
+named joint nearest to the vertex. The bone itself stays in the skeleton without weights. Default on for `vroid` since
+the GPU check of 2026-12-23: on that figure the far vertices on the stray bone went from 2 948 to 0; their weight
+went to the upper chest (34 %), the right shoulder (30 %), the right upper arm (25 %) and the chest (8 %), 2 % to
+the hips and 1 % to the spine as small shares on vertices of the lower chest. Raising the arm and turning the head
+stay clean; five other figures have no stray bone and are unchanged.
 
 ## Rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`)
 

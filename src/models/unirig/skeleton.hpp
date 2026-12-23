@@ -146,5 +146,8 @@ inline const char* default_rigid_head_mode(const std::string& cls) { return cls 
 // Default of RigOptions::fix_head_joint (request option gufo.fix_head_joint, environment GUFO_UNIRIG_FIX_HEAD_JOINT):
 // on for "vroid", the only class whose head joint is checked.
 inline bool default_fix_head_joint(const std::string& cls) { return cls == "vroid"; }
+// Default of RigOptions::fix_stray_bones (gufo.fix_stray_bones, GUFO_UNIRIG_FIX_STRAY_BONES): on for "vroid", the only
+// class whose free bones are checked.
+inline bool default_fix_stray_bones(const std::string& cls) { return cls == "vroid"; }
 
 }  // namespace gufo::unirig
