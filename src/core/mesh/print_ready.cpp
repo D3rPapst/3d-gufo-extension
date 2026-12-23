@@ -13,6 +13,7 @@
 #include <thread>
 
 #include <gufo/ext/json.hpp>
+#include "src/core/mesh/glb_checked.hpp"
 #include "src/models/triposg/marching_cubes.hpp"
 
 namespace gufo::mesh {
@@ -1175,59 +1176,20 @@ bool read_glb_mesh(std::span<const std::uint8_t> bytes, PrintMesh* mesh, std::st
         if (error) *error = m;
         return false;
     };
-    auto u32 = [&](std::size_t off) {
-        std::uint32_t v;
-        std::memcpy(&v, bytes.data() + off, 4);
-        return v;
-    };
-    if (bytes.size() < 20 || u32(0) != 0x46546C67u) return fail("not a GLB");
-    const std::uint32_t json_len = u32(12);
-    if (u32(16) != 0x4E4F534Au || 20ull + json_len > bytes.size()) return fail("GLB without JSON chunk");
+    // Container, indices and byte ranges are checked in glb_checked.hpp.
+    glb::Chunks chunks;
+    std::string detail;
+    if (!glb::split(bytes, &chunks, &detail)) return fail(detail);
     json::Value root;
     try {
-        root = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data() + 20), json_len));
+        root = json::parse(std::string_view(reinterpret_cast<const char*>(chunks.json.data()), chunks.json.size()));
     } catch (const std::exception& e) {
         return fail(std::string("GLB JSON: ") + e.what());
     }
-    std::span<const std::uint8_t> bin;
-    const std::size_t bin_head = 20ull + json_len;
-    if (bin_head + 8 <= bytes.size() && u32(bin_head + 4) == 0x004E4942u) {
-        const std::size_t len = u32(bin_head);
-        if (bin_head + 8 + len > bytes.size()) return fail("GLB BIN chunk truncated");
-        bin = bytes.subspan(bin_head + 8, len);
-    }
-    const json::Value* meshes = root.find("meshes");
-    const json::Value* accessors = root.find("accessors");
-    const json::Value* views = root.find("bufferViews");
-    if (!meshes || !meshes->is_array() || meshes->empty() || !accessors || !views) return fail("GLB without a mesh");
-    // Accessor -> (pointer, stride, count, component type, components, normalized)
-    struct Acc {
-        const std::uint8_t* data = nullptr;
-        std::size_t stride = 0, count = 0;
-        int component = 0, width = 0;
-    };
-    auto get = [&](double index, Acc* out) -> bool {
-        const std::size_t ai = static_cast<std::size_t>(index);
-        if (ai >= accessors->items().size()) return false;
-        const json::Value& a = accessors->items()[ai];
-        const std::size_t vi = a.member_size("bufferView", SIZE_MAX);
-        if (vi >= views->items().size()) return false;
-        const json::Value& v = views->items()[vi];
-        if (v.member_size("buffer", 0) != 0) return false;
-        const std::string type = a.member_str("type");
-        out->width = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : 0;
-        out->component = static_cast<int>(a.member_double("componentType", 0));
-        out->count = a.member_size("count", 0);
-        const int csize = out->component == 5126 || out->component == 5125 ? 4 : out->component == 5123 || out->component == 5122 ? 2 : 1;
-        out->stride = v.member_size("byteStride", 0);
-        if (out->stride == 0) out->stride = static_cast<std::size_t>(csize * out->width);
-        const std::size_t start = v.member_size("byteOffset", 0) + a.member_size("byteOffset", 0);
-        const std::size_t need = out->count == 0 ? 0 : (out->count - 1) * out->stride + static_cast<std::size_t>(csize * out->width);
-        if (out->width == 0 || start + need > bin.size() || start + need > v.member_size("byteOffset", 0) + v.member_size("byteLength", 0)) return false;
-        out->data = bin.data() + start;
-        return true;
-    };
-    auto component = [](const Acc& a, std::size_t i, int k) -> double {
+    const std::span<const std::uint8_t> bin = chunks.bin;
+    const json::Value* meshes = glb::array_member(root, "meshes");
+    if (!meshes || meshes->empty()) return fail("GLB without a mesh");
+    auto component = [](const glb::Accessor& a, std::size_t i, int k) -> double {
         const std::uint8_t* p = a.data + i * a.stride;
         switch (a.component) {
             case 5126: { float f; std::memcpy(&f, p + k * 4, 4); return f; }
@@ -1237,20 +1199,34 @@ bool read_glb_mesh(std::span<const std::uint8_t> bytes, PrintMesh* mesh, std::st
             default: return 0;
         }
     };
+    auto unsigned_or_float = [](int c) { return c == 5126 || c == 5121 || c == 5123; };
     *mesh = PrintMesh{};
     bool any_colour = false;
-    const json::Value* prims_v = meshes->items()[0].find("primitives");
-    if (!prims_v || !prims_v->is_array()) return fail("GLB mesh without primitives");
+    const json::Value* prims_v = glb::array_member(meshes->items()[0], "primitives");
+    if (!prims_v) return fail("GLB mesh without primitives");
     for (const json::Value& prim : prims_v->items()) {
-        if (prim.member_double("mode", 4) != 4) continue;
+        std::uint64_t mode = 4;
+        if (!glb::optional_whole(prim, "mode", 4, &mode)) return fail("bad primitive mode");
+        if (mode != 4) continue;
         const json::Value* attrs = prim.find("attributes");
-        if (!attrs || !attrs->find("POSITION")) continue;
-        Acc pa, ia, ca;
-        if (!get(attrs->member_double("POSITION", -1), &pa) || pa.component != 5126 || pa.width != 3) return fail("unsupported POSITION accessor");
-        const bool has_col = attrs->find("COLOR_0") && get(attrs->member_double("COLOR_0", -1), &ca) && ca.width >= 3;
+        const json::Value* position = attrs ? attrs->find("POSITION") : nullptr;
+        if (!position) continue;
+        glb::Accessor pa, ia, ca;
+        if (!glb::accessor(root, bin, *position, glb::kMaxVertices, &pa, &detail)) return fail("unsupported POSITION accessor: " + detail);
+        if (pa.component != 5126 || pa.width != 3) return fail("unsupported POSITION accessor");
+        if (pa.count > glb::kMaxVertices - mesh->vertex_count()) return fail("the GLB holds too many vertices");
+        const json::Value* colour = attrs->find("COLOR_0");
+        std::string ignored;
+        // A colour accessor shorter than POSITION, or of another component type, is ignored.
+        const bool has_col = colour && glb::accessor(root, bin, *colour, glb::kMaxVertices, &ca, &ignored) && ca.width >= 3 &&
+                             ca.width <= 4 && ca.count >= pa.count && unsigned_or_float(ca.component);
         const std::size_t base = mesh->vertex_count();
         for (std::size_t i = 0; i < pa.count; ++i)
-            for (int k = 0; k < 3; ++k) mesh->positions.push_back(static_cast<float>(component(pa, i, k)));
+            for (int k = 0; k < 3; ++k) {
+                const float v = static_cast<float>(component(pa, i, k));
+                if (!glb::coordinate_ok(v)) return fail("POSITION holds a non-finite or oversized coordinate");
+                mesh->positions.push_back(v);
+            }
         if (has_col && !any_colour) { mesh->colors.assign(base * 4, 255); any_colour = true; }
         if (any_colour) {
             for (std::size_t i = 0; i < pa.count; ++i)
@@ -1261,17 +1237,23 @@ bool read_glb_mesh(std::span<const std::uint8_t> bytes, PrintMesh* mesh, std::st
                         if (ca.component == 5121) c /= 255.0;
                         else if (ca.component == 5123) c /= 65535.0;
                     }
+                    if (!(c >= 0.0)) c = 0.0;   // also NaN
+                    if (c > 1.0) c = 1.0;
                     mesh->colors.push_back(static_cast<std::uint8_t>(std::clamp(std::lround(c * 255.0), 0l, 255l)));
                 }
         }
-        if (prim.find("indices")) {
-            if (!get(prim.member_double("indices", -1), &ia) || ia.width != 1) return fail("unsupported index accessor");
+        if (const json::Value* indices = prim.find("indices")) {
+            if (!glb::accessor(root, bin, *indices, glb::kMaxIndices, &ia, &detail)) return fail("unsupported index accessor: " + detail);
+            if (ia.width != 1 || (ia.component != 5121 && ia.component != 5123 && ia.component != 5125))
+                return fail("unsupported index accessor");
+            if (ia.count > glb::kMaxIndices - mesh->indices.size()) return fail("the GLB holds too many indices");
             for (std::size_t i = 0; i < ia.count; ++i) {
                 const std::uint32_t v = static_cast<std::uint32_t>(component(ia, i, 0));
                 if (v >= pa.count) return fail("index out of range");
                 mesh->indices.push_back(static_cast<std::uint32_t>(base) + v);
             }
         } else {
+            if (pa.count > glb::kMaxIndices - mesh->indices.size()) return fail("the GLB holds too many indices");
             for (std::size_t i = 0; i + 2 < pa.count; i += 3)
                 for (int k = 0; k < 3; ++k) mesh->indices.push_back(static_cast<std::uint32_t>(base + i + k));
         }

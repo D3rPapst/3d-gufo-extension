@@ -11,6 +11,8 @@
 
 #include <gufo/ext/json.hpp>
 
+#include "src/core/mesh/glb_checked.hpp"
+
 namespace gufo::triposg {
 namespace {
 
@@ -244,29 +246,17 @@ std::string write_obj(const Mesh& mesh) {
 
 bool read_glb(std::span<const std::uint8_t> bytes, Mesh* mesh, std::string* error,
               std::string* json_text_out) {
+    namespace glb = gufo::mesh::glb;
     auto fail = [&](const std::string& what) {
         if (error) *error = what;
         return false;
     };
-    if (bytes.size() < 20) return fail("GLB too short");
-    if (get_u32(bytes.data()) != kGlbMagic) return fail("not a GLB (bad magic)");
-    if (get_u32(bytes.data() + 4) != 2) return fail("unsupported GLB version");
-    const std::uint32_t total = get_u32(bytes.data() + 8);
-    if (total > bytes.size()) return fail("GLB length exceeds data");
-
-    std::string json_text;
-    std::span<const std::uint8_t> bin;
-    std::size_t pos = 12;
-    while (pos + 8 <= total) {
-        const std::uint32_t len = get_u32(bytes.data() + pos);
-        const std::uint32_t type = get_u32(bytes.data() + pos + 4);
-        pos += 8;
-        if (pos + len > total) return fail("GLB chunk exceeds data");
-        if (type == kChunkJson) json_text.assign(reinterpret_cast<const char*>(bytes.data() + pos), len);
-        else if (type == kChunkBin) bin = bytes.subspan(pos, len);
-        pos += len;
-    }
-    if (json_text.empty()) return fail("GLB has no JSON chunk");
+    // The file may come from a request: container, indices and byte ranges are checked in glb_checked.hpp.
+    glb::Chunks chunks;
+    std::string detail;
+    if (!glb::split(bytes, &chunks, &detail)) return fail(detail);
+    const std::string json_text(reinterpret_cast<const char*>(chunks.json.data()), chunks.json.size());
+    const std::span<const std::uint8_t> bin = chunks.bin;
     if (json_text_out) *json_text_out = json_text;
 
     gufo::json::Value root;
@@ -275,65 +265,44 @@ bool read_glb(std::span<const std::uint8_t> bytes, Mesh* mesh, std::string* erro
     } catch (const std::exception& e) {
         return fail(std::string("GLB JSON: ") + e.what());
     }
-    const gufo::json::Value* meshes = root.find("meshes");
-    if (!meshes || !meshes->is_array() || meshes->empty()) return fail("GLB has no meshes");
-    const gufo::json::Value* prims = meshes->items()[0].find("primitives");
-    if (!prims || !prims->is_array() || prims->empty()) return fail("mesh has no primitives");
+    const gufo::json::Value* meshes = glb::array_member(root, "meshes");
+    if (!meshes || meshes->empty()) return fail("GLB has no meshes");
+    const gufo::json::Value* prims = glb::array_member(meshes->items()[0], "primitives");
+    if (!prims || prims->empty()) return fail("mesh has no primitives");
     const gufo::json::Value& prim = prims->items()[0];
-    if (prim.find("mode") && prim.find("mode")->as_size(4) != 4) return fail("primitive is not TRIANGLES");
+    std::uint64_t mode = 4;
+    if (!glb::optional_whole(prim, "mode", 4, &mode) || mode != 4) return fail("primitive is not TRIANGLES");
     const gufo::json::Value* attrs = prim.find("attributes");
-    if (!attrs || !attrs->find("POSITION")) return fail("primitive has no POSITION");
-    const gufo::json::Value* accessors = root.find("accessors");
-    const gufo::json::Value* views = root.find("bufferViews");
-    if (!accessors || !views) return fail("GLB has no accessors/bufferViews");
+    const gufo::json::Value* position = attrs ? attrs->find("POSITION") : nullptr;
+    if (!position) return fail("primitive has no POSITION");
 
-    struct Region { const std::uint8_t* data; std::size_t count; int component; std::size_t stride; };
-    auto resolve = [&](std::size_t acc_index, Region* r) -> bool {
-        if (acc_index >= accessors->size()) return false;
-        const gufo::json::Value& acc = accessors->items()[acc_index];
-        const std::size_t view_index = acc.member_size("bufferView", static_cast<std::size_t>(-1));
-        if (view_index >= views->size()) return false;
-        const gufo::json::Value& view = views->items()[view_index];
-        if (view.member_size("buffer", 0) != 0) return false;  // only the embedded buffer
-        const std::size_t offset = view.member_size("byteOffset", 0) + acc.member_size("byteOffset", 0);
-        const std::size_t length = view.member_size("byteLength", 0);
-        if (offset + length > bin.size() + view.member_size("byteOffset", 0)) return false;
-        if (offset > bin.size()) return false;
-        r->data = bin.data() + offset;
-        r->count = acc.member_size("count", 0);
-        r->component = static_cast<int>(acc.member_size("componentType", 0));
-        r->stride = view.member_size("byteStride", 0);
-        return true;
-    };
-
-    Region pos_region{};
-    if (!resolve(attrs->find("POSITION")->as_size(), &pos_region)) return fail("bad POSITION accessor");
-    if (pos_region.component != kComponentFloat) return fail("POSITION is not FLOAT");
-    const std::size_t pos_stride = pos_region.stride ? pos_region.stride : 12;
-    if (pos_region.data + pos_region.count * pos_stride > bin.data() + bin.size() && pos_region.count)
-        return fail("POSITION data exceeds BIN chunk");
+    glb::Accessor pa;
+    if (!glb::accessor(root, bin, *position, glb::kMaxVertices, &pa, &detail)) return fail("bad POSITION accessor: " + detail);
+    if (pa.component != kComponentFloat || pa.width != 3) return fail("POSITION is not FLOAT VEC3");
 
     Mesh out;
-    out.vertices.reserve(pos_region.count);
-    for (std::size_t i = 0; i < pos_region.count; ++i) {
-        const std::uint8_t* p = pos_region.data + i * pos_stride;
-        out.vertices.push_back(MeshVertex{get_f32(p), get_f32(p + 4), get_f32(p + 8)});
+    out.vertices.reserve(pa.count);
+    for (std::size_t i = 0; i < pa.count; ++i) {
+        const std::uint8_t* p = pa.data + i * pa.stride;
+        const float x = get_f32(p), y = get_f32(p + 4), z = get_f32(p + 8);
+        if (!glb::coordinate_ok(x) || !glb::coordinate_ok(y) || !glb::coordinate_ok(z))
+            return fail("POSITION holds a non-finite or oversized coordinate");
+        out.vertices.push_back(MeshVertex{x, y, z});
     }
 
     const gufo::json::Value* indices = prim.find("indices");
     if (indices) {
-        Region idx{};
-        if (!resolve(indices->as_size(), &idx)) return fail("bad indices accessor");
-        const std::size_t elem = idx.component == kComponentUnsignedInt ? 4 : idx.component == kComponentUnsignedShort ? 2 : 0;
-        if (elem == 0) return fail("indices are neither UNSIGNED_INT nor UNSIGNED_SHORT");
-        if (idx.count % 3 != 0) return fail("index count is not a multiple of 3");
-        if (idx.data + idx.count * elem > bin.data() + bin.size()) return fail("index data exceeds BIN chunk");
-        out.faces.reserve(idx.count / 3);
-        for (std::size_t i = 0; i + 2 < idx.count; i += 3) {
+        glb::Accessor ia;
+        if (!glb::accessor(root, bin, *indices, glb::kMaxIndices, &ia, &detail)) return fail("bad indices accessor: " + detail);
+        if (ia.width != 1 || (ia.component != kComponentUnsignedInt && ia.component != kComponentUnsignedShort))
+            return fail("indices are neither UNSIGNED_INT nor UNSIGNED_SHORT");
+        if (ia.count % 3 != 0) return fail("index count is not a multiple of 3");
+        out.faces.reserve(ia.count / 3);
+        for (std::size_t i = 0; i + 2 < ia.count; i += 3) {
             std::array<std::uint32_t, 3> f{};
             for (std::size_t k = 0; k < 3; ++k) {
-                const std::uint8_t* p = idx.data + (i + k) * elem;
-                f[k] = elem == 4 ? get_u32(p) : static_cast<std::uint32_t>(p[0] | (p[1] << 8));
+                const std::uint8_t* p = ia.data + (i + k) * ia.stride;
+                f[k] = ia.element == 4 ? get_u32(p) : static_cast<std::uint32_t>(p[0] | (p[1] << 8));
                 if (f[k] >= out.vertices.size()) return fail("index out of range");
             }
             out.faces.push_back(f);
@@ -342,6 +311,7 @@ bool read_glb(std::span<const std::uint8_t> bytes, Mesh* mesh, std::string* erro
         if (out.vertices.size() % 3 != 0) return fail("non-indexed vertex count is not a multiple of 3");
         for (std::uint32_t i = 0; i + 2 < out.vertices.size(); i += 3) out.faces.push_back({i, i + 1, i + 2});
     }
+    if (out.faces.empty()) return fail("the GLB holds no triangles");
     *mesh = std::move(out);
     return true;
 }
