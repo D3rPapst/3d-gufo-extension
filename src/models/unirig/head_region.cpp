@@ -1,0 +1,490 @@
+// UniRig, rigid head region (see head_region.hpp). Written with AI assistance (Claude Code), 2026-12-23.
+#include "src/models/unirig/head_region.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace gufo::unirig {
+namespace {
+
+constexpr int kUp = 2;   // Blender frame
+
+struct Edge {
+    std::int32_t a, b;   // a < b
+    double dual;         // length of the dual curve crossing the edge
+    double length;
+};
+
+struct Graph {
+    std::vector<Edge> edges;
+    std::vector<std::int32_t> start;   // CSR over vertices
+    std::vector<std::int32_t> nbr;     // neighbour vertex
+    std::vector<std::int32_t> eid;     // edge of that neighbour
+};
+
+double dist(const Vec3& p, const Vec3& q) {
+    const double x = double(p[0]) - q[0], y = double(p[1]) - q[1], z = double(p[2]) - q[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+// Unique undirected edges with the summed dual length of their faces; faces with an index out of range or a
+// repeated vertex are skipped.
+Graph build_graph(const std::vector<Vec3>& v, const std::vector<Face>& f) {
+    const std::int32_t V = static_cast<std::int32_t>(v.size());
+    struct Half {
+        std::uint64_t key;
+        double dual;
+    };
+    std::vector<Half> half;
+    half.reserve(f.size() * 3);
+    for (const Face& t : f) {
+        if (t[0] < 0 || t[1] < 0 || t[2] < 0 || t[0] >= V || t[1] >= V || t[2] >= V) continue;
+        if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) continue;
+        double c[3];
+        for (int k = 0; k < 3; ++k) c[k] = (double(v[t[0]][k]) + v[t[1]][k] + v[t[2]][k]) / 3;
+        for (int e = 0; e < 3; ++e) {
+            const std::int32_t i = t[e], j = t[(e + 1) % 3];
+            double d = 0;
+            for (int k = 0; k < 3; ++k) {
+                const double m = (double(v[i][k]) + v[j][k]) / 2 - c[k];
+                d += m * m;
+            }
+            const std::uint64_t lo = static_cast<std::uint64_t>(std::min(i, j)), hi = static_cast<std::uint64_t>(std::max(i, j));
+            half.push_back({(lo << 32) | hi, std::sqrt(d)});
+        }
+    }
+    std::sort(half.begin(), half.end(), [](const Half& x, const Half& y) { return x.key < y.key; });
+    Graph g;
+    for (std::size_t i = 0; i < half.size();) {
+        std::size_t j = i;
+        double d = 0;
+        for (; j < half.size() && half[j].key == half[i].key; ++j) d += half[j].dual;
+        Edge e;
+        e.a = static_cast<std::int32_t>(half[i].key >> 32);
+        e.b = static_cast<std::int32_t>(half[i].key & 0xffffffffu);
+        e.dual = d;
+        e.length = dist(v[e.a], v[e.b]);
+        g.edges.push_back(e);
+        i = j;
+    }
+    g.start.assign(static_cast<std::size_t>(V) + 1, 0);
+    for (const Edge& e : g.edges) {
+        ++g.start[e.a + 1];
+        ++g.start[e.b + 1];
+    }
+    for (std::int32_t i = 0; i < V; ++i) g.start[i + 1] += g.start[i];
+    g.nbr.resize(g.edges.size() * 2);
+    g.eid.resize(g.edges.size() * 2);
+    std::vector<std::int32_t> fill(g.start.begin(), g.start.end() - 1);
+    for (std::size_t k = 0; k < g.edges.size(); ++k) {
+        const Edge& e = g.edges[k];
+        g.nbr[fill[e.a]] = e.b;
+        g.eid[fill[e.a]++] = static_cast<std::int32_t>(k);
+        g.nbr[fill[e.b]] = e.a;
+        g.eid[fill[e.b]++] = static_cast<std::int32_t>(k);
+    }
+    return g;
+}
+
+// x <- (x + mean of the neighbours) / 2, `steps` times (vertices without neighbours keep their value)
+void umbrella(const Graph& g, int steps, std::vector<double>* x) {
+    const std::size_t V = x->size();
+    std::vector<double> y(V);
+    for (int s = 0; s < steps; ++s) {
+        for (std::size_t i = 0; i < V; ++i) {
+            const std::int32_t a = g.start[i], b = g.start[i + 1];
+            if (a == b) {
+                y[i] = (*x)[i];
+                continue;
+            }
+            double sum = 0;
+            for (std::int32_t k = a; k < b; ++k) sum += (*x)[g.nbr[k]];
+            y[i] = 0.5 * (*x)[i] + 0.5 * sum / (b - a);
+        }
+        x->swap(y);
+    }
+}
+
+// Per vertex: (mean of the neighbours - vertex) . normal / mean edge length; > 0 = concave.
+std::vector<double> concavity(const std::vector<Vec3>& v, const std::vector<Face>& f, const Graph& g, double mean_edge,
+                              int smooth) {
+    const std::size_t V = v.size();
+    std::vector<std::array<double, 3>> n(V, {0, 0, 0});
+    for (const Face& t : f) {
+        if (t[0] < 0 || t[1] < 0 || t[2] < 0 || static_cast<std::size_t>(t[0]) >= V || static_cast<std::size_t>(t[1]) >= V ||
+            static_cast<std::size_t>(t[2]) >= V)
+            continue;
+        double a[3], b[3];
+        for (int k = 0; k < 3; ++k) {
+            a[k] = double(v[t[1]][k]) - v[t[0]][k];
+            b[k] = double(v[t[2]][k]) - v[t[0]][k];
+        }
+        const double c[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};   // area weighted
+        for (int e = 0; e < 3; ++e)
+            for (int k = 0; k < 3; ++k) n[t[e]][k] += c[k];
+    }
+    std::vector<double> c(V, 0.0);
+    for (std::size_t i = 0; i < V; ++i) {
+        const std::int32_t a = g.start[i], b = g.start[i + 1];
+        const double len = std::sqrt(n[i][0] * n[i][0] + n[i][1] * n[i][1] + n[i][2] * n[i][2]);
+        if (a == b || len <= 0) continue;
+        double m[3] = {0, 0, 0};
+        for (std::int32_t k = a; k < b; ++k)
+            for (int d = 0; d < 3; ++d) m[d] += v[g.nbr[k]][d];
+        double dot = 0;
+        for (int d = 0; d < 3; ++d) dot += (m[d] / (b - a) - v[i][d]) * n[i][d] / len;
+        c[i] = dot / mean_edge;
+    }
+    umbrella(g, smooth, &c);
+    return c;
+}
+
+double border_length(const Graph& g, const std::vector<char>& mark) {
+    double sum = 0;
+    for (const Edge& e : g.edges)
+        if ((mark[e.a] != 0) != (mark[e.b] != 0)) sum += e.dual;
+    return sum;
+}
+
+std::vector<char> head_subtree(const std::vector<int>& parents, int head) {
+    const int J = static_cast<int>(parents.size());
+    std::vector<char> sub(J, 0);
+    for (int j = 0; j < J; ++j) {
+        int steps = 0;
+        for (int p = j; p >= 0 && steps <= J; p = parents[p], ++steps)
+            if (p == head) {
+                sub[j] = 1;
+                break;
+            }
+    }
+    return sub;
+}
+
+}  // namespace
+
+int find_head(const Skeleton& sk) {
+    const int J = static_cast<int>(sk.joints.size());
+    for (int j = 0; j < J; ++j)
+        if (sk.names[j] == "J_Bip_C_Head") return j;
+    std::vector<int> nchild(J, 0);
+    for (int j = 0; j < J; ++j)
+        if (sk.parents[j] >= 0) ++nchild[sk.parents[j]];
+    int best = -1;
+    for (int j = 0; j < J; ++j) {
+        if (nchild[j] != 0 || sk.parents[j] < 0 || nchild[sk.parents[j]] != 1) continue;
+        int depth = 0;
+        for (int p = j; p >= 0; p = sk.parents[p]) ++depth;
+        if (depth < 3) continue;
+        if (best < 0 || sk.joints[j][2] > sk.joints[best][2]) best = j;
+    }
+    if (best < 0) return -1;
+    for (int j = 0; j < J; ++j)
+        if (j != best && sk.joints[j][2] >= sk.joints[best][2]) return -1;
+    return best;
+}
+
+double border_length(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<char>& mark) {
+    if (mark.size() != verts.size()) return 0;
+    return border_length(build_graph(verts, faces), mark);
+}
+
+std::size_t rigid_head_height(const std::vector<int>& parents, const std::vector<Vec3>& verts,
+                              const std::vector<Vec3>& joints, int head, std::vector<float>* rs,
+                              std::vector<char>* is_head) {
+    const int J = static_cast<int>(parents.size());
+    if (is_head) is_head->assign(verts.size(), 0);
+    if (head < 0 || head >= J || parents[head] < 0) return 0;
+    std::vector<char> chain(J, 0);
+    for (int p = head; p >= 0; p = parents[p]) chain[p] = 1;
+    const int neck = parents[head];
+    const float zh = joints[head][kUp], zn = joints[neck][kUp];
+    std::size_t n = 0;
+    for (std::size_t v = 0; v < verts.size(); ++v) {
+        float* row = rs->data() + v * J;
+        const int top = static_cast<int>(std::max_element(row, row + J) - row);
+        const float z = verts[v][kUp];
+        if (!((chain[top] && z >= zh) || (top == head && z >= zn))) continue;
+        std::fill(row, row + J, 0.f);
+        row[head] = 1.f;
+        if (is_head) (*is_head)[v] = 1;
+        ++n;
+    }
+    return n;
+}
+
+bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<float>& rs,
+                          const std::vector<int>& parents, const std::vector<Vec3>& joints, int head,
+                          const HeadRegionOptions& o, std::vector<float>* share, HeadRegionStats* stats,
+                          std::string* reason) {
+    auto fail = [&](const std::string& why) {
+        if (reason) *reason = why;
+        return false;
+    };
+    const std::size_t V = verts.size();
+    const int J = static_cast<int>(parents.size());
+    if (head < 0 || head >= J || static_cast<int>(joints.size()) != J || rs.size() != V * static_cast<std::size_t>(J))
+        return fail("no head joint");
+    if (parents[head] < 0) return fail("the head joint has no parent");
+    const Graph g = build_graph(verts, faces);
+    if (g.edges.empty()) return fail("the mesh has no faces");
+    double mean_edge = 0;
+    for (const Edge& e : g.edges) mean_edge += e.length;
+    mean_edge /= static_cast<double>(g.edges.size());
+    if (!(mean_edge > 0)) return fail("the mesh has no extent");
+
+    enum : char { kFree = 0, kHead = 1, kTorso = 2 };
+    std::vector<char> seed(V, kFree);
+    std::vector<std::int32_t> queue;
+    queue.reserve(V);
+
+    // skull seed: the vertices above the head joint that hang together with the highest vertex
+    const float zh = joints[head][kUp];
+    std::size_t topmost = V;
+    for (std::size_t i = 0; i < V; ++i)
+        if (verts[i][kUp] >= zh && (topmost == V || verts[i][kUp] > verts[topmost][kUp])) topmost = i;
+    if (topmost == V) return fail("no vertex above the head joint");
+    seed[topmost] = kHead;
+    queue.push_back(static_cast<std::int32_t>(topmost));
+    std::size_t n_head = 1;
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        const std::int32_t i = queue[q];
+        for (std::int32_t k = g.start[i]; k < g.start[i + 1]; ++k) {
+            const std::int32_t j = g.nbr[k];
+            if (seed[j] == kFree && verts[j][kUp] >= zh) {
+                seed[j] = kHead;
+                queue.push_back(j);
+                ++n_head;
+            }
+        }
+    }
+
+    // torso seed: strongest bone far from the head in the tree, or below the third ancestor of the head
+    const std::vector<char> sub = head_subtree(parents, head);
+    std::vector<int> td(J, 1 << 20);
+    for (int j = 0; j < J; ++j)
+        if (sub[j]) td[j] = 0;
+    for (int round = 0; round < o.near_distance; ++round)
+        for (int j = 0; j < J; ++j) {
+            const int p = parents[j];
+            if (p < 0 || p >= J) continue;
+            td[j] = std::min(td[j], td[p] + 1);
+            td[p] = std::min(td[p], td[j] + 1);
+        }
+    int low = head;
+    for (int k = 0; k < 3 && parents[low] >= 0; ++k) low = parents[low];
+    const float zlow = joints[low][kUp];
+    std::size_t n_torso = 0;
+    for (std::size_t i = 0; i < V; ++i) {
+        if (seed[i] != kFree) continue;
+        const float* row = rs.data() + i * J;
+        const int top = static_cast<int>(std::max_element(row, row + J) - row);
+        if (td[top] > o.near_distance || verts[i][kUp] < zlow) {
+            seed[i] = kTorso;
+            ++n_torso;
+        }
+    }
+    if (n_torso == 0) return fail("no torso seed: every vertex is near the head in the skeleton and above the chest joint");
+
+    // free parts by seed contact: only skull -> 1, only torso -> 0, both -> solve, none -> one value for the
+    // whole part (1 when its centroid is above the neck joint), so a loose accessory is never torn
+    const float zn = joints[parents[head]][kUp];
+    std::vector<double> u(V, 0.0);
+    std::vector<std::int32_t> index(V, -1);   // row of a solved vertex
+    std::vector<char> seen(V, 0);
+    std::vector<std::int32_t> unknown;
+    for (std::size_t s = 0; s < V; ++s) {
+        if (seed[s] == kHead) u[s] = 1;
+        if (seed[s] != kFree || seen[s]) continue;
+        queue.clear();
+        queue.push_back(static_cast<std::int32_t>(s));
+        seen[s] = 1;
+        bool touch_head = false, touch_torso = false;
+        double zsum = 0;
+        for (std::size_t q = 0; q < queue.size(); ++q) {
+            const std::int32_t i = queue[q];
+            zsum += verts[i][kUp];
+            for (std::int32_t k = g.start[i]; k < g.start[i + 1]; ++k) {
+                const std::int32_t j = g.nbr[k];
+                if (seed[j] == kHead) touch_head = true;
+                else if (seed[j] == kTorso) touch_torso = true;
+                else if (!seen[j]) {
+                    seen[j] = 1;
+                    queue.push_back(j);
+                }
+            }
+        }
+        if (touch_head && touch_torso) {
+            for (std::int32_t i : queue) {
+                index[i] = static_cast<std::int32_t>(unknown.size());
+                unknown.push_back(i);
+            }
+        } else {
+            const double value = touch_head ? 1.0 : touch_torso ? 0.0 : (zsum / queue.size() >= zn ? 1.0 : 0.0);
+            for (std::int32_t i : queue) u[i] = value;
+        }
+    }
+
+    // harmonic field on the unknowns: conductance = dual length / edge length * crease factor
+    int iterations = 0;
+    if (!unknown.empty()) {
+        const std::vector<double> conc = concavity(verts, faces, g, mean_edge, o.concavity_smooth);
+        std::vector<double> w(g.edges.size());
+        for (std::size_t k = 0; k < g.edges.size(); ++k) {
+            const Edge& e = g.edges[k];
+            const double c = std::max((conc[e.a] + conc[e.b]) / 2, 0.0);
+            const double factor = std::max(std::exp(-c / o.crease_scale), o.crease_floor);
+            w[k] = e.length > 0 ? e.dual / e.length * factor : 0.0;
+        }
+        const std::size_t n = unknown.size();
+        std::vector<double> diag(n, 0.0), rhs(n, 0.0);
+        for (std::size_t r = 0; r < n; ++r) {
+            const std::int32_t i = unknown[r];
+            for (std::int32_t k = g.start[i]; k < g.start[i + 1]; ++k) {
+                diag[r] += w[g.eid[k]];
+                if (seed[g.nbr[k]] == kHead) rhs[r] += w[g.eid[k]];
+            }
+            if (!(diag[r] > 0)) diag[r] = 1;
+        }
+        auto multiply = [&](const std::vector<double>& x, std::vector<double>* y) {
+            for (std::size_t r = 0; r < n; ++r) {
+                const std::int32_t i = unknown[r];
+                double sum = diag[r] * x[r];
+                for (std::int32_t k = g.start[i]; k < g.start[i + 1]; ++k) {
+                    const std::int32_t c = index[g.nbr[k]];
+                    if (c >= 0) sum -= w[g.eid[k]] * x[c];
+                }
+                (*y)[r] = sum;
+            }
+        };
+        // conjugate gradient with the diagonal as preconditioner, start 0
+        std::vector<double> x(n, 0.0), res = rhs, z(n), p(n), ap(n);
+        double bnorm = 0;
+        for (double b : rhs) bnorm += b * b;
+        bnorm = std::sqrt(bnorm);
+        bool converged = bnorm == 0;
+        double rz = 0;
+        for (std::size_t r = 0; r < n; ++r) {
+            z[r] = res[r] / diag[r];
+            rz += res[r] * z[r];
+        }
+        p = z;
+        while (!converged && iterations < o.max_iterations) {
+            multiply(p, &ap);
+            double pap = 0;
+            for (std::size_t r = 0; r < n; ++r) pap += p[r] * ap[r];
+            if (!(pap > 0)) break;
+            const double alpha = rz / pap;
+            double rnorm = 0;
+            for (std::size_t r = 0; r < n; ++r) {
+                x[r] += alpha * p[r];
+                res[r] -= alpha * ap[r];
+                rnorm += res[r] * res[r];
+            }
+            ++iterations;
+            if (std::sqrt(rnorm) <= o.tolerance * bnorm) {
+                converged = true;
+                break;
+            }
+            double rz2 = 0;
+            for (std::size_t r = 0; r < n; ++r) {
+                z[r] = res[r] / diag[r];
+                rz2 += res[r] * z[r];
+            }
+            const double beta = rz2 / rz;
+            rz = rz2;
+            for (std::size_t r = 0; r < n; ++r) p[r] = z[r] + beta * p[r];
+        }
+        if (!converged) return fail("the field solver did not converge in " + std::to_string(iterations) + " iterations");
+        for (std::size_t r = 0; r < n; ++r) u[unknown[r]] = std::clamp(x[r], 0.0, 1.0);
+    }
+
+    // share: smoothstep of the field between share_low and share_high, then smoothed (seam of a few edges)
+    const double span = std::max(o.share_high - o.share_low, 1e-9);
+    for (double& x : u) {
+        const double s = std::clamp((x - o.share_low) / span, 0.0, 1.0);
+        x = s * s * (3 - 2 * s);
+    }
+    umbrella(g, o.share_smooth, &u);
+    HeadRegionStats st;
+    st.seed_head = n_head;
+    st.seed_torso = n_torso;
+    st.solved = unknown.size();
+    st.iterations = iterations;
+    std::vector<char> mark(V, 0);
+    for (std::size_t i = 0; i < V; ++i) {
+        if (u[i] >= 0.5) {
+            mark[i] = 1;
+            ++st.head_vertices;
+        }
+        if (u[i] > 0.05 && u[i] < 0.95) ++st.transition_vertices;
+    }
+    st.cut_length = border_length(g, mark);
+    if (stats) *stats = st;
+    if (static_cast<double>(st.transition_vertices) > o.max_transition * static_cast<double>(st.head_vertices))
+        return fail("no clean cut: " + std::to_string(st.transition_vertices) + " vertices between head and torso for " +
+                    std::to_string(st.head_vertices) + " head vertices");
+    share->resize(V);
+    for (std::size_t i = 0; i < V; ++i) (*share)[i] = static_cast<float>(u[i]);
+    return true;
+}
+
+void apply_head_share(const std::vector<int>& parents, int head, const std::vector<float>& share,
+                      std::vector<float>* rs) {
+    const int J = static_cast<int>(parents.size());
+    if (head < 0 || head >= J) return;
+    const std::vector<char> sub = head_subtree(parents, head);
+    const int other = parents[head] >= 0 ? parents[head] : head;
+    for (std::size_t v = 0; v < share.size(); ++v) {
+        float* row = rs->data() + v * J;
+        double in = 0, out = 0;
+        for (int j = 0; j < J; ++j) (sub[j] ? in : out) += row[j];
+        const double t = std::clamp(double(share[v]), 0.0, 1.0);
+        const double total = in + out > 0 ? in + out : 1.0;
+        const double fin = in > 1e-9 ? t * total / in : 0.0, fout = out > 1e-9 ? (1 - t) * total / out : 0.0;
+        for (int j = 0; j < J; ++j) row[j] = static_cast<float>(row[j] * (sub[j] ? fin : fout));
+        if (!(in > 1e-9)) row[head] += static_cast<float>(t * total);
+        if (!(out > 1e-9)) row[other] += static_cast<float>((1 - t) * total);
+    }
+}
+
+RigidHeadReport apply_rigid_head(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Face>& faces,
+                                 const std::vector<Vec3>& joints, const std::string& mode,
+                                 const HeadRegionOptions& o, std::vector<float>* rs) {
+    RigidHeadReport r;
+    r.requested = mode == "connected" ? "connected" : "height";
+    r.used = "none";
+    r.head = find_head(sk);
+    if (r.head < 0 || sk.parents[r.head] < 0) {
+        r.head = -1;
+        r.warnings.push_back("rigid head: no head joint found, weights unchanged");
+        return r;
+    }
+    if (r.requested == "connected") {
+        std::vector<float> share;
+        std::string why;
+        if (connected_head_share(verts, faces, *rs, sk.parents, joints, r.head, o, &share, &r.stats, &why)) {
+            apply_head_share(sk.parents, r.head, share, rs);
+            r.used = "connected";
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%.3f", r.stats.cut_length);
+            r.warnings.push_back("rigid head (connected): " + std::to_string(r.stats.head_vertices) +
+                                 " vertices follow the head bone, " + std::to_string(r.stats.transition_vertices) +
+                                 " in the transition, cut length " + buf);
+            return r;
+        }
+        r.warnings.push_back("rigid head: mode \"connected\" found no clean cut (" + why + "), using \"height\"");
+    }
+    std::vector<char> is_head;
+    r.stats = HeadRegionStats();
+    r.stats.head_vertices = rigid_head_height(sk.parents, verts, joints, r.head, rs, &is_head);
+    r.stats.cut_length = border_length(verts, faces, is_head);
+    r.used = "height";
+    r.warnings.push_back("rigid head: " + std::to_string(r.stats.head_vertices) + " vertices set to the head bone");
+    return r;
+}
+
+}  // namespace gufo::unirig

@@ -4,6 +4,7 @@
 #include "src/models/unirig/runner.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 #include "src/models/hi3d/hip_ops.hpp"
@@ -40,6 +41,15 @@ public:
         if (!r.rig_class.empty()) o.cls = r.rig_class;
         o.rigid_head = r.rig_rigid_head < 0 ? default_rigid_head(o.cls) : r.rig_rigid_head != 0;
         o.full_hands = r.rig_full_hands;
+        // region of the rigid head: request, else the environment, else the default of the class
+        std::string mode_note;
+        o.rigid_head_mode = default_rigid_head_mode(o.cls);
+        if (!r.rig_rigid_head_mode.empty()) {
+            o.rigid_head_mode = r.rig_rigid_head_mode;
+        } else if (const char* env = std::getenv("GUFO_UNIRIG_RIGID_HEAD_MODE"); env != nullptr && *env != 0) {
+            if (rigid_head_mode_valid(env)) o.rigid_head_mode = env;
+            else mode_note = "GUFO_UNIRIG_RIGID_HEAD_MODE is neither \"height\" nor \"connected\", using \"" + o.rigid_head_mode + "\"";
+        }
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
@@ -49,6 +59,7 @@ public:
         hi3d::gpu::trim_cache();
         if (!ok) return false;
         // Pipeline notes (rigid head, skipped primitives) go to the worker log and the telemetry.
+        if (!mode_note.empty() && o.rigid_head) g.warnings.push_back(mode_note);
         std::string warnings;
         for (const std::string& w : g.warnings) {
             std::fprintf(stderr, "unirig: %s\n", w.c_str());
@@ -72,8 +83,19 @@ public:
                       g.skeleton.joints.size(), json_string(g.skeleton.cls).c_str(), g.welded_vertices, g.voxels,
                       g.seconds_prepare, g.seconds_encode, g.seconds_tokens, g.seconds_voxel, g.seconds_skin,
                       g.seconds_reskin, g.seconds_export);
+        // rigid head: the mode used ("none" = off or no head joint) and what the region looks like
+        std::string head = ",\"rigid_head_mode\":" + json_string(o.rigid_head ? g.rigid_head.used : "none");
+        if (o.rigid_head) {
+            char hb[256];
+            std::snprintf(hb, sizeof hb,
+                          ",\"rigid_head_region\":{\"requested\":%s,\"head_joint\":%d,\"head_vertices\":%zu,"
+                          "\"transition_vertices\":%zu,\"cut_length\":%.4f}",
+                          json_string(g.rigid_head.requested).c_str(), g.rigid_head.head, g.rigid_head.stats.head_vertices,
+                          g.rigid_head.stats.transition_vertices, g.rigid_head.stats.cut_length);
+            head += hb;
+        }
         out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +
-                          (o.rigid_head ? "true" : "false") + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +
+                          (o.rigid_head ? "true" : "false") + head + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +
                           ",\"warnings\":[" + warnings + "],\"names\":[" + names + "]}";
         return true;
     }

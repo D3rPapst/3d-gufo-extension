@@ -138,4 +138,9 @@ bool decode_tokens(TokenDecoder& net, const DecodeOptions& o, std::vector<int>* 
 // lamp, tree or crane would make its top stiff).
 inline bool default_rigid_head(const std::string& cls) { return cls == "vroid"; }
 
+// How the rigid head finds its region (RigOptions::rigid_head_mode, request option gufo.rigid_head_mode,
+// environment GUFO_UNIRIG_RIGID_HEAD_MODE): "height" or "connected". Inline: the provider checks requests with it.
+inline bool rigid_head_mode_valid(const std::string& mode) { return mode == "height" || mode == "connected"; }
+inline const char* default_rigid_head_mode(const std::string& /*cls*/) { return "height"; }
+
 }  // namespace gufo::unirig

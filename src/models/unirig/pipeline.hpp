@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "src/models/unirig/head_region.hpp"
 #include "src/models/unirig/net.hpp"
 #include "src/models/unirig/skeleton.hpp"
 
@@ -24,6 +25,9 @@ struct RigOptions {
     // After skinning: vertices of the skull region get weight 1 on the head joint (see rigid_head()).
     // The server request resolves its default per class (default_rigid_head(): vroid on, articulationxl off).
     bool rigid_head = true;
+    // How the region is found: "height" (above the head joint) or "connected" (what hangs together with the
+    // skull, see head_region.hpp); "connected" falls back to "height" when there is no clean cut.
+    std::string rigid_head_mode = "height";
     // Complete humanoid (22 body + 30 hand joints, fixed tree) enforced by the grammar; needs a class with a parts
     // table (vroid). See Grammar::enable_full_hands().
     bool full_hands = false;
@@ -40,6 +44,7 @@ struct RigResult {
     double seconds_prepare = 0, seconds_encode = 0, seconds_tokens = 0, seconds_voxel = 0, seconds_skin = 0,
            seconds_reskin = 0, seconds_export = 0;
     std::vector<std::string> warnings;
+    RigidHeadReport rigid_head;      // used == "" when the option was off
 };
 
 bool rig_glb(SkeletonNet& skel, SkinNet& skin, std::span<const std::uint8_t> glb, const RigOptions& o, RigResult* out,

@@ -19,13 +19,15 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
 - with the host patch of the local fork: `POST /v1/3d/rig {"model":"unirig","mesh":"...","seed":42}`
 - `gufo.skeleton_class`: `articulationxl` (default, any object, bones `bone_<i>`) or `vroid`
   (humanoid, VRoid bone names; the model may add hand bones).
-- `gufo.rigid_head` (boolean): after the reskin, every vertex of the skull region (above the head joint, or above the
-  neck when its strongest bone is the head) gets weight 1 on the head joint, so hair, ears and glasses follow the head
-  rigidly; the worker log prints `unirig: rigid head: N vertices set to the head bone` and the telemetry `rig` has
-  `rigid_head` (the value used) and `warnings`. Default **on for `vroid`** (head joint `J_Bip_C_Head`) and
-  **off for `articulationxl`**: there the head is a guess (the highest leaf at depth >= 3 whose parent has one child and
-  that lies above every other joint), which on a lamp, tree or crane would stiffen the top. Set it explicitly to override.
-  This is an addition to the original (deliberate difference); `false` gives the raw network weights.
+- `gufo.rigid_head` (boolean): after the reskin the head follows the head joint as one rigid piece, so the lower face
+  is not smeared between head, neck and chest when the head turns. Default **on for `vroid`** (head joint
+  `J_Bip_C_Head`) and **off for `articulationxl`**: there the head is a guess (the highest leaf at depth >= 3 whose
+  parent has one child and that lies above every other joint), which on a lamp, tree or crane would stiffen the top.
+  Set it explicitly to override. This is an addition to the original (deliberate difference); `false` gives the raw
+  network weights.
+- `gufo.rigid_head_mode` (`height` | `connected`, default `height`; without the option the environment variable
+  `GUFO_UNIRIG_RIGID_HEAD_MODE` of the worker decides): how the head region is found, see "Rigid head" below. Any
+  other value is rejected with 400 on `gufo.rigid_head_mode`.
 - `gufo.full_hands` (boolean, default `false`): only with `skeleton_class` `vroid`; any other class is rejected with
   400 on `gufo.full_hands`. The grammar then enforces the complete humanoid, see "Complete hands" below.
 
@@ -81,6 +83,67 @@ The decoder sees a mask it was not sampled with in the original pipeline, so res
 runs without it for the same seed even on figures that already gave 52 bones. Without the option the decoding is
 unchanged.
 
+## Rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`)
+
+An addition to the original (deliberate difference), `src/models/unirig/head_region.cpp`. Both modes work on the
+welded mesh and the reskinned weights, before the top-4 selection.
+
+**`height`** (default): a vertex gets weight 1 on the head joint when its strongest bone is the head or one of its
+ancestors and it lies above the head joint, or when its strongest bone is the head and it lies above the neck joint.
+The border is a horizontal line at the height of the head joint. On a figure whose head joint sits at mouth height
+(short-necked, large-headed figures) everything below that line keeps the network weights: a full beard is cut
+straight across under the moustache, the upper part turns with the head and the lower part stays with the chest.
+
+**`connected`**: the region is what hangs together with the skull on the surface, not what lies above a height.
+
+1. Seeds. Skull: the vertices above the head joint that are connected to the highest vertex. Torso: every vertex
+   below the third ancestor of the head (the chest joint of a `vroid` skeleton), and every vertex whose strongest bone
+   is more than four tree steps away from the head (lower arms, hands, hips, legs). Everything between is open:
+   lower face, beard, neck, collar, shoulders, hair.
+2. A harmonic field `u` on the open vertices (1 at the skull seed, 0 at the torso seed; conjugate gradient with the
+   diagonal as preconditioner). The conductance of an edge is its cotangent-like weight (length of the dual curve /
+   edge length) times `exp(-c / 0.01)`, at least 0.002, where `c` is the concavity of its two vertices (distance of
+   a vertex below the mean of its neighbours along the normal, in mean edge lengths, smoothed twice). The field
+   therefore changes little across a convex bulge that grows out of the face and drops at a concave crease: the
+   collar, the groove where a beard lies on the chest, the fold under the chin.
+3. Head share `t = smoothstep((u - 0.3) / 0.4)`, smoothed five times over the neighbours. Where the border is a
+   crease the seam is a few edges wide; where the surface runs smoothly from head to torso (long hair lying on the
+   back, a bare neck) the share falls off over a longer stretch, so a turn of the head is spread over it instead of
+   tearing at one line.
+4. Weights. In every row the head joint and its descendants (spring bones in the hair) get the share `t`, the other
+   joints `1 - t`; inside each group the distribution of the network stays (all of it goes to the head joint, or to
+   the parent of the head, when a group was empty). Unlike `height` this also removes head weight outside the region:
+   collar and shoulders do not follow the head.
+5. Parts of the open surface that touch only one seed take its value; a part that touches no seed (a loose accessory)
+   gets one value as a whole, 1 when its centroid is above the neck joint.
+
+No clean cut, then `height` is used and the warning says why (`rigid head: mode "connected" found no clean cut (...),
+using "height"`): no vertex above the head joint, nothing that seeds the torso (a bust), the solver does not converge
+in 5 000 iterations, or the transition (`0.05 < t < 0.95`) has more than 35 % as many vertices as the head (a shape without a neck or
+crease, where the border would be arbitrary).
+
+Telemetry `rig`: `rigid_head` (the option), `rigid_head_mode` (the mode that was used: `height`, `connected`, or
+`none` when the option is off or no head joint was found), `rigid_head_region` = `{"requested": mode asked for,
+"head_joint": index, "head_vertices": vertices with share >= 0.5 (`height`: set to 1), "transition_vertices",
+"cut_length": length of the border on the surface in the normalised frame (largest box edge = 2)}`. The worker log
+and `warnings` carry `rigid head: N vertices set to the head bone` (`height`) or `rigid head (connected): N vertices
+follow the head bone, M in the transition, cut length L`.
+
+Limits of `connected`:
+
+- It needs the crease. A beard that runs into the chest without any groove is, for the mesh, a bump on the chest;
+  the field then falls off through it and its lower part only follows partly. The same holds for a thick scarf or a
+  high collar that merges smoothly with the chin: it may be counted to the head.
+- Long hair that reaches below the chest joint is cut: above the shoulders it follows the head, in between the share
+  falls off, below it belongs to the torso (also its spring-bone weights, which are removed there). Hair that hangs
+  free of the body below that height does not swing with the head.
+- The seam between a beard and the chest it was welded to still stretches when the head turns: the two were one
+  surface. It is hidden under the beard for moderate angles.
+- For `articulationxl` it works when the head guess finds a joint; the tree distance and the third ancestor are then
+  taken from that tree, which is not a named humanoid.
+- Cost: 0.10 to 0.21 s on one core for figures of 100 000 vertices (11 000 to 28 000 open vertices, 190 to 270
+  solver iterations).
+
 ## Stages
 
 | Stage | Where | Notes |
@@ -98,7 +161,7 @@ unchanged.
 Deliberate differences to the original pipeline: no `fast_simplification` to 50 000 faces (samples
 come from the full mesh), voxelisation by a rasteriser instead of pyrender, FP32 instead of the
 bf16 autocast, own random numbers, PTv3 orders fixed (the original shuffles them with `randperm`),
-stable sort of the serialisation codes, optional rigid head (`gufo.rigid_head`, above), optional grammar of the
+stable sort of the serialisation codes, optional rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`, above), optional grammar of the
 complete humanoid (`gufo.full_hands`, above).
 
 ## Checks (gfx1151, Lars 99 824 vertices, `unirig_gpu_test parity`)
@@ -121,4 +184,7 @@ duplicate cells at patch borders; the original on CUDA is not deterministic ther
 
 Tests: `gufo3d_unirig_cpu_test` (serialisation codes against pointcept, grammar against the original state machine,
 `full_hands` grammar and beam decoding on a decoder without a network, detokenise with part counts and warnings, FPS,
-voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_gpu_test parity|rig`.
+voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_head_region_test` (rigid head on synthetic figures: a beard lobe
+below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, loose
+parts, the fallback without a clean cut; with `<dump> <out>` it writes the head share for a mesh from a file),
+`gufo3d_unirig_gpu_test parity|rig`.
