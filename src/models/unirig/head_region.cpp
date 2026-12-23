@@ -242,6 +242,97 @@ bool fix_head_joint(Skeleton* sk, const std::vector<Vec3>& verts, HeadJointCheck
     return true;
 }
 
+std::vector<StrayBone> check_stray_bones(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Vec3>& joints,
+                                         bool fix, std::vector<float>* rs) {
+    std::vector<StrayBone> found;
+    const int J = static_cast<int>(sk.joints.size());
+    const std::size_t V = verts.size();
+    if (J == 0 || static_cast<int>(joints.size()) != J || rs == nullptr || rs->size() != V * static_cast<std::size_t>(J)) return found;
+    std::vector<char> named(J, 0), trunk(J, 0);
+    int head = -1, free_bones = 0;
+    for (int j = 0; j < J; ++j) {
+        named[j] = sk.names[j].rfind("J_Bip_", 0) == 0;
+        free_bones += named[j] ? 0 : 1;
+        if (sk.names[j] == "J_Bip_C_Head") head = j;
+    }
+    if (head < 0 || free_bones == 0) return found;
+    for (int p = head, steps = 0; p >= 0 && steps <= J; p = sk.parents[p], ++steps) trunk[p] = 1;
+    // named ancestor of every free bone (-1: none)
+    std::vector<int> anchor(J, -1);
+    for (int j = 0; j < J; ++j) {
+        if (named[j]) continue;
+        int p = sk.parents[j];
+        for (int steps = 0; p >= 0 && !named[p] && steps <= J; ++steps) p = sk.parents[p];
+        anchor[j] = p;
+    }
+    // centre of the vertices each free bone is strongest on
+    std::vector<std::size_t> count(J, 0);
+    std::vector<std::array<double, 3>> centre(J, {0, 0, 0});
+    for (std::size_t v = 0; v < V; ++v) {
+        const float* row = rs->data() + v * J;
+        const int top = static_cast<int>(std::max_element(row, row + J) - row);
+        if (named[top] || !(row[top] > 0)) continue;
+        ++count[top];
+        for (int a = 0; a < 3; ++a) centre[top][a] += verts[v][a];
+    }
+    auto to_joint = [&](const std::array<double, 3>& c, int j) {
+        const double x = c[0] - joints[j][0], y = c[1] - joints[j][1], z = c[2] - joints[j][2];
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    std::vector<char> stray(J, 0);
+    for (int b = 0; b < J; ++b) {
+        if (named[b] || anchor[b] < 0 || trunk[anchor[b]] || count[b] < kStrayMinVertices) continue;
+        std::array<double, 3> c = centre[b];
+        for (double& x : c) x /= static_cast<double>(count[b]);
+        StrayBone s;
+        s.bone = b;
+        s.anchor = anchor[b];
+        s.vertices = count[b];
+        s.distance = to_joint(c, s.anchor);
+        s.nearest_distance = s.distance;
+        s.nearest = s.anchor;
+        for (int j = 0; j < J; ++j)
+            if (named[j] && to_joint(c, j) < s.nearest_distance) {
+                s.nearest_distance = to_joint(c, j);
+                s.nearest = j;
+            }
+        if (!(s.distance > kStrayMinDistance) || !(s.distance > kStrayRatio * s.nearest_distance)) continue;
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%.2f away from it (nearest named joint %s at %.2f)", s.distance,
+                      sk.names[s.nearest].c_str(), s.nearest_distance);
+        s.warning = "free bone " + sk.names[b] + " hangs on " + sk.names[s.anchor] + " but is the strongest bone of " +
+                    std::to_string(s.vertices) + " vertices " + buf;
+        s.fixed = fix;
+        s.warning += fix ? "; its weight was given to the other bones (gufo.fix_stray_bones)"
+                         : "; moving that joint drags them. gufo.fix_stray_bones gives its weight to the other bones";
+        stray[b] = 1;
+        found.push_back(std::move(s));
+    }
+    if (!fix || found.empty()) return found;
+    for (std::size_t v = 0; v < V; ++v) {
+        float* row = rs->data() + v * J;
+        double gone = 0, rest = 0;
+        for (int j = 0; j < J; ++j) (stray[j] ? gone : rest) += row[j];
+        if (!(gone > 0)) continue;
+        if (rest > 1e-9) {
+            const double f = (gone + rest) / rest;
+            for (int j = 0; j < J; ++j) row[j] = stray[j] ? 0.f : static_cast<float>(row[j] * f);
+        } else {
+            int best = -1;
+            double bd = 0;
+            const std::array<double, 3> p = {verts[v][0], verts[v][1], verts[v][2]};
+            for (int j = 0; j < J; ++j)
+                if (named[j] && (best < 0 || to_joint(p, j) < bd)) {
+                    bd = to_joint(p, j);
+                    best = j;
+                }
+            std::fill(row, row + J, 0.f);
+            row[best] = static_cast<float>(gone);
+        }
+    }
+    return found;
+}
+
 double border_length(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<char>& mark) {
     if (mark.size() != verts.size()) return 0;
     return border_length(build_graph(verts, faces), mark);

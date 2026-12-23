@@ -50,11 +50,17 @@ public:
             if (rigid_head_mode_valid(env)) o.rigid_head_mode = env;
             else mode_note = "GUFO_UNIRIG_RIGID_HEAD_MODE is neither \"height\" nor \"connected\", using \"" + o.rigid_head_mode + "\"";
         }
-        if (r.rig_fix_head_joint >= 0) {
-            o.fix_head_joint = r.rig_fix_head_joint != 0;
-        } else if (const char* env = std::getenv("GUFO_UNIRIG_FIX_HEAD_JOINT"); env != nullptr) {
-            o.fix_head_joint = std::string(env) == "1" || std::string(env) == "true";
-        }
+        // switches: request, else the environment ("1" / "true" on, "0" / "false" off), else the default
+        auto flag = [](int request, const char* name, bool fallback) {
+            if (request >= 0) return request != 0;
+            const char* env = std::getenv(name);
+            const std::string v = env ? env : "";
+            if (v == "1" || v == "true") return true;
+            if (v == "0" || v == "false") return false;
+            return fallback;
+        };
+        o.fix_head_joint = flag(r.rig_fix_head_joint, "GUFO_UNIRIG_FIX_HEAD_JOINT", default_fix_head_joint(o.cls));
+        o.fix_stray_bones = flag(r.rig_fix_stray_bones, "GUFO_UNIRIG_FIX_STRAY_BONES", false);
         o.cancel = cancel;
         o.progress = [&progress](const std::string& phase, int done, int total) {
             if (progress) progress(phase, done, total);
@@ -106,6 +112,17 @@ public:
                           g.head_joint.position, g.head_joint.plausible ? "true" : "false", g.head_joint.fixed ? "true" : "false");
             head += jb;
         }
+        // free bones in the wrong place
+        head += ",\"stray_bones\":[";
+        for (std::size_t i = 0; i < g.stray_bones.size(); ++i) {
+            const StrayBone& s = g.stray_bones[i];
+            char sb[160];
+            std::snprintf(sb, sizeof sb, ",\"vertices\":%zu,\"distance\":%.3f,\"nearest_distance\":%.3f,\"fixed\":%s}", s.vertices, s.distance,
+                          s.nearest_distance, s.fixed ? "true" : "false");
+            head += std::string(i ? "," : "") + "{\"bone\":" + json_string(g.skeleton.names[s.bone]) + ",\"anchor\":" +
+                    json_string(g.skeleton.names[s.anchor]) + ",\"nearest\":" + json_string(g.skeleton.names[s.nearest]) + sb;
+        }
+        head += "]";
         out->extra_json = std::string(buf) + "," + telemetry_json(g.skeleton) + ",\"rigid_head\":" +
                           (o.rigid_head ? "true" : "false") + head + ",\"full_hands\":" + (o.full_hands ? "true" : "false") +
                           ",\"warnings\":[" + warnings + "],\"names\":[" + names + "]}";

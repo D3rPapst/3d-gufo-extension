@@ -168,9 +168,11 @@ experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
     c.request_options.push_back(Option("rigid_head", OptionType::kBoolean,
                                        "true: the whole head (hair, glasses) follows the head bone 100 %; false = raw network weights. Default: true for vroid, false for articulationxl"));
     c.request_options.push_back(Option("rigid_head_mode", OptionType::kString,
-                                       "How rigid_head finds the head: height (default, everything above the head joint) or connected (what hangs together with the skull: beard, ears, hair; soft seam at the collar; falls back to height without a clean cut)"));
+                                       "How rigid_head finds the head: height (everything above the head joint) or connected (what hangs together with the skull: beard, ears, hair; soft seam at the collar; falls back to height without a clean cut). Default: connected for vroid, height for articulationxl"));
     c.request_options.push_back(Option("fix_head_joint", OptionType::kBoolean,
-                                       "true: a head joint the skeleton network put implausibly high (more than 30 % of the way from the neck joint to the crown; vroid) is moved down to 10 % before skinning. The check itself always runs and warns. Default: false"));
+                                       "true: a head joint the skeleton network put implausibly high (more than 30 % of the way from the neck joint to the crown; vroid) is moved down to 10 % before skinning. The check itself always runs and warns. Default: true for vroid"));
+    c.request_options.push_back(Option("fix_stray_bones", OptionType::kBoolean,
+                                       "true: a free bone that hangs on the end of a limb but is the strongest bone of vertices far away (vroid) loses its weight to the other bones. The check itself always runs and warns. Default: false"));
     c.request_options.push_back(Option("full_hands", OptionType::kBoolean,
                                        "true: the skeleton grammar enforces the complete vroid humanoid, 22 body and 30 finger joints (five chains of three per hand). Only with skeleton_class vroid. Default: false"));
     return c;
@@ -381,6 +383,7 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
       r.rig_rigid_head_mode = *v;
     }
     if (const auto* v = Find<bool>(request.options, "fix_head_joint")) r.rig_fix_head_joint = *v ? 1 : 0;
+    if (const auto* v = Find<bool>(request.options, "fix_stray_bones")) r.rig_fix_stray_bones = *v ? 1 : 0;
     if (const auto* v = Find<bool>(request.options, "full_hands")) {
       std::string why;
       if (*v && !unirig::full_hands_supported(r.rig_class, &why)) return Fail("gufo.full_hands", why, field, error);

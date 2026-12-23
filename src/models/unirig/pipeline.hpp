@@ -31,6 +31,9 @@ struct RigOptions {
     // An implausibly high head joint (check_head_joint, vroid names) is moved down before the skin step. The check
     // itself always runs and warns.
     bool fix_head_joint = false;
+    // Free bones in the wrong place (check_stray_bones) lose their weights to the other bones. The check itself
+    // always runs and warns.
+    bool fix_stray_bones = false;
     // Complete humanoid (22 body + 30 hand joints, fixed tree) enforced by the grammar; needs a class with a parts
     // table (vroid). See Grammar::enable_full_hands().
     bool full_hands = false;
@@ -49,6 +52,7 @@ struct RigResult {
     std::vector<std::string> warnings;
     RigidHeadReport rigid_head;      // used == "" when the option was off
     HeadJointCheck head_joint;       // head == -1: not checked (no vroid head joint)
+    std::vector<StrayBone> stray_bones;
 };
 
 bool rig_glb(SkeletonNet& skel, SkinNet& skin, std::span<const std::uint8_t> glb, const RigOptions& o, RigResult* out,

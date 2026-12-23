@@ -43,6 +43,29 @@ HeadJointCheck check_head_joint(const Skeleton& sk, const std::vector<Vec3>& ver
 // check (fixed, warning). The old position becomes the tail of the head bone. false when nothing was changed.
 bool fix_head_joint(Skeleton* sk, const std::vector<Vec3>& verts, HeadJointCheck* check);
 
+// Free bones in the wrong place (skeletons with vroid names). The network may hang a free bone ("bone_<i>") on the
+// end of a limb, e.g. under a finger tip, and still make it the strongest bone of vertices far away (seen: 6 000
+// beard and chest vertices on a bone under J_Bip_R_Little3). Moving that limb then drags them.
+// A free bone is stray when its named ancestor is not on the chain hips ... head, at least kStrayMinVertices
+// vertices have it as their strongest bone, and their centre lies farther than kStrayMinDistance from that
+// ancestor and more than kStrayRatio times as far as from the nearest named joint. Free bones on the trunk and the
+// head (hair, coat, skirt) are never stray: they reach far from their anchor by design.
+struct StrayBone {
+    int bone = -1, anchor = -1, nearest = -1;   // the free bone, its named ancestor, the named joint nearest to the vertices
+    std::size_t vertices = 0;                   // vertices whose strongest bone it is
+    double distance = 0, nearest_distance = 0;  // centre of those vertices to the anchor / to the nearest named joint
+    bool fixed = false;
+    std::string warning;
+};
+inline constexpr std::size_t kStrayMinVertices = 50;
+inline constexpr double kStrayMinDistance = 0.25;   // in the units of `verts` (normalised frame: largest box edge = 2)
+inline constexpr double kStrayRatio = 2.0;
+// rs [V x J] as after the reskin. With fix the weight of every stray bone is removed from all rows and the rest of
+// each row is scaled back to its old sum (the network's remaining bones); a row that had nothing else goes to the
+// named joint nearest to the vertex.
+std::vector<StrayBone> check_stray_bones(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Vec3>& joints,
+                                         bool fix, std::vector<float>* rs);
+
 struct HeadRegionOptions {
     double crease_scale = 0.01;    // concavity (in mean edge lengths) at which the conductance of an edge falls to 1/e
     double crease_floor = 0.002;   // smallest conductance factor of an edge

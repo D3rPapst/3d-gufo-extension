@@ -555,11 +555,98 @@ int main(int argc, char** argv) {
         Expect(u::check_head_joint(MakeSkeleton(jz), {}).head == -1, "empty mesh: not checked");
     }
 
+    // ---- free bones in the wrong place: a bone under the hand that is the strongest bone of the beard lobe
+    {
+        const Figure m = MakeFigure(Shape::kBeard);
+        u::Skeleton sk = MakeSkeleton(jz);
+        auto add = [&](const char* name, int parent, float x, float y, float z) {
+            sk.joints.push_back({x, y, z});
+            sk.tails.push_back({x, y, z + 0.05f});
+            sk.parents.push_back(parent);
+            sk.names.push_back(name);
+            return static_cast<int>(sk.joints.size()) - 1;
+        };
+        const int hand = add("J_Bip_R_Hand", 3, -0.9f, 0.0f, 0.0f);
+        const int stray = add("bone_7", hand, -0.95f, 0.0f, 0.0f);      // hangs on the hand, weights on the lobe
+        const int glove = add("bone_8", hand, -0.92f, 0.0f, 0.02f);     // hangs on the hand, weights near the hand
+        const int hair = add("bone_9", head, 0.0f, 0.0f, 1.0f);         // hangs on the head, weights far down the torso
+        const int JJ = static_cast<int>(sk.joints.size());
+        std::vector<float> rs(m.v.size() * JJ, 0.f);
+        std::size_t lobe = 0, only = 0;
+        for (std::size_t i = 0; i < m.v.size(); ++i) {
+            const u::Vec3& p = m.v[i];
+            float* row = rs.data() + i * JJ;
+            if (InLobe(p)) {
+                ++lobe;
+                if (p[2] < 0.0f) {
+                    row[stray] = 1.f;          // nothing else in the row
+                    ++only;
+                } else {
+                    row[stray] = 0.6f;
+                    row[4] = 0.3f;
+                    row[3] = 0.1f;
+                }
+            } else if (p[2] < -0.99f) {
+                row[glove] = 1.f;              // far from the hand, but a single vertex: below the count
+            } else if (p[2] < -0.5f) {
+                row[hair] = 0.7f;
+                row[0] = 0.3f;
+            } else {
+                row[p[2] > 0.45f ? head : 2] = 1.f;
+            }
+        }
+        std::vector<float> keep = rs;
+        const std::vector<u::StrayBone> found = u::check_stray_bones(sk, m.v, sk.joints, false, &rs);
+        Expect(found.size() == 1 && rs == keep, "stray bones: one found, weights untouched without the fix");
+        if (found.size() == 1) {
+            const u::StrayBone& b = found[0];
+            Expect(b.bone == stray && b.anchor == hand && b.vertices == lobe && !b.fixed && b.distance > 1.0 && b.nearest_distance < 0.5 &&
+                       sk.names[b.nearest].rfind("J_Bip_C_", 0) == 0,
+                   "stray bone: bone, anchor, vertex count, distances");
+            Expect(b.warning.find("free bone bone_7 hangs on J_Bip_R_Hand but is the strongest bone of " + std::to_string(lobe) + " vertices ") == 0 &&
+                       b.warning.find("gufo.fix_stray_bones gives its weight to the other bones") != std::string::npos,
+                   "stray bone warning (" + b.warning + ")");
+        }
+        const std::vector<u::StrayBone> fixed = u::check_stray_bones(sk, m.v, sk.joints, true, &rs);
+        bool gone = true, sums = true, split = true, nearest_named = true;
+        for (std::size_t i = 0; i < m.v.size(); ++i) {
+            const float* row = rs.data() + i * JJ;
+            const float* old = keep.data() + i * JJ;
+            double a2 = 0, b2 = 0;
+            for (int j = 0; j < JJ; ++j) {
+                a2 += row[j];
+                b2 += old[j];
+            }
+            gone = gone && row[stray] == 0.f;
+            sums = sums && std::fabs(a2 - b2) < 1e-5;
+            if (old[stray] == 0.6f) split = split && std::fabs(row[4] - 0.75f) < 1e-5f && std::fabs(row[3] - 0.25f) < 1e-5f;
+            if (old[stray] == 1.f) {
+                int owner = -1;
+                for (int j = 0; j < JJ; ++j)
+                    if (row[j] == 1.f) owner = j;
+                nearest_named = nearest_named && owner >= 2 && owner <= 4;   // chest, upper chest or neck: the joints beside the lobe
+            }
+            if (old[stray] == 0.f) sums = sums && std::equal(row, row + JJ, old);
+        }
+        Expect(fixed.size() == 1 && fixed[0].fixed && fixed[0].warning.find("its weight was given to the other bones") != std::string::npos,
+               "stray bone fix is reported");
+        Expect(gone && sums && split, "stray bone fix: weight removed, rows keep their sum and the shares of the other bones");
+        Expect(only > 100 && nearest_named, "stray bone fix: rows with nothing else go to the nearest named joint");
+        Expect(u::check_stray_bones(sk, m.v, sk.joints, false, &rs).empty(), "after the fix nothing is stray");
+        // not checked without vroid names, and with weights of the wrong size
+        const u::Skeleton plain = MakeSkeleton({-2.0f, 0.2f, 0.95f}, false);
+        std::vector<float> r3(m.v.size() * 3, 0.f);
+        Expect(u::check_stray_bones(plain, m.v, plain.joints, true, &r3).empty(), "no vroid names: no stray bones");
+        std::vector<float> wrong(7, 0.f);
+        Expect(u::check_stray_bones(sk, m.v, sk.joints, true, &wrong).empty(), "weights of the wrong size: nothing done");
+    }
+
     // ---- option names
     Expect(u::rigid_head_mode_valid("height") && u::rigid_head_mode_valid("connected"), "mode names");
     Expect(!u::rigid_head_mode_valid("") && !u::rigid_head_mode_valid("Connected") && !u::rigid_head_mode_valid("auto"), "wrong mode names");
-    Expect(std::string(u::default_rigid_head_mode("vroid")) == "height" && std::string(u::default_rigid_head_mode("articulationxl")) == "height",
-           "default mode");
+    Expect(std::string(u::default_rigid_head_mode("vroid")) == "connected" && std::string(u::default_rigid_head_mode("articulationxl")) == "height",
+           "default mode: connected for vroid, height otherwise");
+    Expect(u::default_fix_head_joint("vroid") && !u::default_fix_head_joint("articulationxl"), "head joint fix: default on for vroid only");
 
     std::cout << (failures ? "FAILED" : "OK") << " (" << failures << " failures)\n";
     return failures ? 1 : 0;

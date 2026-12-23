@@ -148,6 +148,8 @@ bool rig_glb(SkeletonNet& skel, SkinNet& skin_net, std::span<const std::uint8_t>
     t0 = std::chrono::steady_clock::now();
     report("reskin", 900);
     std::vector<float> rs = reskin(ss.points, pred, ms, sk.parents, J);
+    out->stray_bones = check_stray_bones(sk, ms.vertices, joints2, o.fix_stray_bones, &rs);
+    for (const StrayBone& s : out->stray_bones) out->warnings.push_back(s.warning);
     if (o.rigid_head) {
         out->rigid_head = apply_rigid_head(sk, ms.vertices, ms.faces, joints2, o.rigid_head_mode, HeadRegionOptions(), &rs);
         out->warnings.insert(out->warnings.end(), out->rigid_head.warnings.begin(), out->rigid_head.warnings.end());

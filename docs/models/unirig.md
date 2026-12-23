@@ -25,12 +25,15 @@ Provider `unirig` (object_generation), model directory with `unirig_skeleton.saf
   parent has one child and that lies above every other joint), which on a lamp, tree or crane would stiffen the top.
   Set it explicitly to override. This is an addition to the original (deliberate difference); `false` gives the raw
   network weights.
-- `gufo.rigid_head_mode` (`height` | `connected`, default `height`; without the option the environment variable
-  `GUFO_UNIRIG_RIGID_HEAD_MODE` of the worker decides): how the head region is found, see "Rigid head" below. Any
+- `gufo.rigid_head_mode` (`height` | `connected`; default **`connected` for `vroid`**, `height` for
+  `articulationxl`; without the option the environment variable `GUFO_UNIRIG_RIGID_HEAD_MODE` of the worker decides): how the head region is found, see "Rigid head" below. Any
   other value is rejected with 400 on `gufo.rigid_head_mode`.
-- `gufo.fix_head_joint` (boolean, default `false`; without the option the environment variable
-  `GUFO_UNIRIG_FIX_HEAD_JOINT=1` of the worker decides): moves a head joint that the skeleton network put implausibly
+- `gufo.fix_head_joint` (boolean, default **on for `vroid`**; without the option the environment variable
+  `GUFO_UNIRIG_FIX_HEAD_JOINT` = `1` / `0` of the worker decides): moves a head joint that the skeleton network put implausibly
   high down to the base of the skull, see "Head joint check" below. The check itself always runs and warns.
+- `gufo.fix_stray_bones` (boolean, default `false`; environment `GUFO_UNIRIG_FIX_STRAY_BONES` = `1` / `0`): a free bone
+  in the wrong place loses its weights to the other bones, see "Free bones in the wrong place" below. The check itself
+  always runs and warns.
 - `gufo.full_hands` (boolean, default `false`): only with `skeleton_class` `vroid`; any other class is rejected with
   400 on `gufo.full_hands`. The grammar then enforces the complete humanoid, see "Complete hands" below.
 
@@ -108,7 +111,9 @@ reported too.
 With `gufo.fix_head_joint` the joint is moved down the line neck joint -> head joint to position 0.1 before the
 voxel prior and the skin network run, so the weights are predicted for the corrected skeleton; the warning then
 reads `head joint was implausibly high (N % ...) and was moved down to 10 % (gufo.fix_head_joint)`. Spring bones
-that hang on the head joint keep their own positions. Default off: the fix has not been checked on the GPU yet.
+that hang on the head joint keep their own positions. Default on for `vroid` since the GPU check of 2026-12-23: two
+faulty figures (positions 0.85 and 0.86) turn and nod as one piece about the neck with the fix, five sound figures
+give the same numbers with and without the option.
 
 Telemetry `rig.head_joint` = `{"index", "position", "plausible", "fixed"}` (absent without a `vroid` head joint).
 
@@ -117,18 +122,42 @@ Without the fix the rigid head cannot repair such a skeleton: `height` finds alm
 about the joint at the crown. A raised hand above the head makes the highest vertex too high and the position too
 small; the check then stays silent.
 
+## Free bones in the wrong place (`gufo.fix_stray_bones`)
+
+An addition to the original (deliberate difference), for skeletons with `vroid` names. After the named joints the
+network may write free bones (`bone_<i>`, the `spring` part). Usually they hang on the trunk or the head and carry
+hair, a coat or a skirt. On one figure a free bone hung on the right little finger tip (`J_Bip_R_Little3`) and was
+the strongest bone of 6 000 beard and chest vertices: moving that finger drags the beard. It was also the cause of a
+cut through the mouth in the first version of the rigid head mode `connected`: the bone counted as "far from the
+head", so the lower beard seeded the torso and the border ran straight under the moustache. Since then free bones
+seed nothing there.
+
+After the reskin the pipeline looks at every free bone whose named ancestor is not on the chain hips ... head: when
+at least 50 vertices have it as their strongest bone and their centre lies more than 0.25 (normalised frame, largest
+box edge = 2) from that ancestor and more than twice as far as from the nearest named joint, `rig.warnings` and the
+worker log get `free bone bone_52 hangs on J_Bip_R_Little3 but is the strongest bone of N vertices D away from it
+(nearest named joint ... at d) ...`, and the telemetry lists it in `rig.stray_bones` (`bone`, `anchor`, `nearest`,
+`vertices`, `distance`, `nearest_distance`, `fixed`). Free bones on the trunk and the head are never reported: they
+reach far from their anchor by design (measured: up to 0.68, up to five times the distance to the nearest named
+joint, on sound hair and coat bones).
+
+With `gufo.fix_stray_bones` the weight of such a bone is removed from every vertex and the rest of each row is scaled
+back to its old sum, so the vertex follows the bones the network named next; a row that had nothing else goes to the
+named joint nearest to the vertex. The bone itself stays in the skeleton without weights. Default off: not checked on
+the GPU.
+
 ## Rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`)
 
 An addition to the original (deliberate difference), `src/models/unirig/head_region.cpp`. Both modes work on the
 welded mesh and the reskinned weights, before the top-4 selection.
 
-**`height`** (default): a vertex gets weight 1 on the head joint when its strongest bone is the head or one of its
+**`height`** (default for `articulationxl`): a vertex gets weight 1 on the head joint when its strongest bone is the head or one of its
 ancestors and it lies above the head joint, or when its strongest bone is the head and it lies above the neck joint.
 The border is a horizontal line at the height of the head joint. On a figure whose head joint sits at mouth height
 (short-necked, large-headed figures) everything below that line keeps the network weights: a full beard is cut
 straight across under the moustache, the upper part turns with the head and the lower part stays with the chest.
 
-**`connected`**: the region is what hangs together with the skull on the surface, not what lies above a height.
+**`connected`** (default for `vroid`): the region is what hangs together with the skull on the surface, not what lies above a height.
 
 1. Seeds. Skull: the vertices above the head joint that are connected to the highest vertex. From them come the
    skull height `H` (highest vertex minus head joint) and the skull radius `R` (median horizontal distance from the
@@ -207,7 +236,7 @@ Limits of `connected`:
 Deliberate differences to the original pipeline: no `fast_simplification` to 50 000 faces (samples
 come from the full mesh), voxelisation by a rasteriser instead of pyrender, FP32 instead of the
 bf16 autocast, own random numbers, PTv3 orders fixed (the original shuffles them with `randperm`),
-stable sort of the serialisation codes, head joint check with an optional fix (`gufo.fix_head_joint`, above), optional rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`, above), optional grammar of the
+stable sort of the serialisation codes, head joint check with a fix (`gufo.fix_head_joint`, above), check of free bones (`gufo.fix_stray_bones`, above), rigid head (`gufo.rigid_head`, `gufo.rigid_head_mode`, above), optional grammar of the
 complete humanoid (`gufo.full_hands`, above).
 
 ## Checks (gfx1151, Lars 99 824 vertices, `unirig_gpu_test parity`)
@@ -233,5 +262,5 @@ Tests: `gufo3d_unirig_cpu_test` (serialisation codes against pointcept, grammar 
 voxelisation, voxel skin, GLB round trip), `gufo3d_unirig_head_region_test` (rigid head on synthetic figures: a beard lobe
 below the head joint follows the head in mode `connected` and is cut off in mode `height`, the torso stays, a groove
 across the face, a chest joint above the end of the beard, wrong torso weights in the beard, loose parts, the
-fallback without a clean cut or with a cut through the head, the head joint check and its fix; with `<dump> <out>` it writes the head share for a mesh from a file),
+fallback without a clean cut or with a cut through the head, the head joint check and its fix, free bones in the wrong place and their fix, the defaults by class; with `<dump> <out>` it writes the head share for a mesh from a file),
 `gufo3d_unirig_gpu_test parity|rig`.

@@ -141,6 +141,10 @@ inline bool default_rigid_head(const std::string& cls) { return cls == "vroid"; 
 // How the rigid head finds its region (RigOptions::rigid_head_mode, request option gufo.rigid_head_mode,
 // environment GUFO_UNIRIG_RIGID_HEAD_MODE): "height" or "connected". Inline: the provider checks requests with it.
 inline bool rigid_head_mode_valid(const std::string& mode) { return mode == "height" || mode == "connected"; }
-inline const char* default_rigid_head_mode(const std::string& /*cls*/) { return "height"; }
+// Default "connected" for "vroid" (checked on the GPU on six figures, 2026-12-23), "height" otherwise.
+inline const char* default_rigid_head_mode(const std::string& cls) { return cls == "vroid" ? "connected" : "height"; }
+// Default of RigOptions::fix_head_joint (request option gufo.fix_head_joint, environment GUFO_UNIRIG_FIX_HEAD_JOINT):
+// on for "vroid", the only class whose head joint is checked.
+inline bool default_fix_head_joint(const std::string& cls) { return cls == "vroid"; }
 
 }  // namespace gufo::unirig
