@@ -175,6 +175,12 @@
       ],
       "role": "test"
     },
+    "gufo3d_mesh_glb_malformed_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo3d_triposg_marching_cubes_test": {
       "requires": [
         "testing"
