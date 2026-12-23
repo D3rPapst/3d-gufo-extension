@@ -71,14 +71,6 @@ int template_parent(int i) {
     return k < kHandJoints / 2 ? 9 : 13;   // left hand: the first five chains, right hand: the last five
 }
 
-bool full_hands_supported(const std::string& cls, std::string* message) {
-    if (has_parts_table(cls)) return true;
-    if (message)
-        *message = "gufo.full_hands needs gufo.skeleton_class \"vroid\": the class \"" + cls +
-                   "\" has no fixed joint list, so a complete hand cannot be enforced";
-    return false;
-}
-
 void Grammar::push(int id) {
     if (!strict_) {
         push_base(id);

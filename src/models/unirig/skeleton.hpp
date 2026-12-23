@@ -30,7 +30,14 @@ inline bool has_parts_table(const std::string& cls) { return cls == "vroid" || c
 // for vroid and mixamo: spine chain, shoulders on the upper chest, legs on the hips, five chains of three per hand.
 int template_parent(int i);
 // Request check of the full_hands option: false + the message for the client when the class has no parts table.
-bool full_hands_supported(const std::string& cls, std::string* message);
+// Inline: the provider checks requests with it and does not link the UniRig library.
+inline bool full_hands_supported(const std::string& cls, std::string* message) {
+    if (has_parts_table(cls)) return true;
+    if (message)
+        *message = "gufo.full_hands needs gufo.skeleton_class \"vroid\": the class \"" + cls +
+                   "\" has no fixed joint list, so a complete hand cannot be enforced";
+    return false;
+}
 
 // Incremental grammar state of tokenizer_part.next_posible_token, fed with bos, class token, ...
 //
