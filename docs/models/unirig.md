@@ -201,8 +201,8 @@ straight across under the moustache, the upper part turns with the head and the 
 **`connected`** (default for `vroid`): the region is what hangs together with the skull on the surface, not what lies above a height.
 
 1. Seeds. Skull: the vertices above the head joint that are connected to the highest vertex. From them come the
-   skull height `H` (highest vertex minus head joint) and the skull radius `R` (median horizontal distance from the
-   skull axis in the lowest 15 % of the skull). Torso: every vertex below the third ancestor of the head (the chest
+   skull height `H` (highest vertex minus head joint) and the skull radius `R` by direction (90th percentile of the
+   horizontal distance of the skull vertices from the skull axis, in 16 sectors, each with its two neighbours). Torso: every vertex below the third ancestor of the head (the chest
    joint of a `vroid` skeleton), but never higher than `0.5 H` below the head joint, and every vertex whose
    strongest bone is more than four tree steps away from the head (lower arms, hands, hips, legs). In a skeleton
    with `vroid` names only the named joints seed by weight; the free spring bones (`bone_<i>`) can sit anywhere, also
@@ -214,7 +214,7 @@ straight across under the moustache, the upper part turns with the head and the 
    therefore changes little across a convex bulge that grows out of the face and drops at a concave crease: the
    collar, the groove where a beard lies on the chest, the fold under the chin. Creases on the outer surface of the
    head near the head joint do not count (mouth, the furrow between moustache and chin beard, under the nose): above
-   `0.15 H` below the head joint the concavity is faded out between `0.65 R` and `0.8 R` from the skull axis.
+   `0.15 H` below the head joint the concavity is faded out between `0.5 R` and `0.62 R` from the skull axis.
 3. Head share `t = smoothstep((u - 0.3) / 0.4)`, smoothed five times over the neighbours. Where the border is a
    crease the seam is a few edges wide; where the surface runs smoothly from head to torso (long hair lying on the
    back, a bare neck) the share falls off over a longer stretch, so a turn of the head is spread over it instead of
@@ -229,16 +229,21 @@ straight across under the moustache, the upper part turns with the head and the 
 No clean cut, then `height` is used and the warning says why (`rigid head: mode "connected" found no clean cut (...),
 using "height"`): no vertex above the head joint, nothing that seeds the torso (a bust), the solver does not converge
 in 5 000 iterations, the transition (`0.05 < t < 0.95`) has more than 35 % as many vertices as the head (a shape without a neck or
-crease, where the border would be arbitrary), or the cut runs through the head: more than 10 % of the border
-lies in the face zone (above `0.15 H` below the head joint) farther than `0.9 R` from the skull axis, i.e. on the
-outer surface of the head and not at a neck or collar. That happens when the torso seed is wrong (weights of a
-limb on the beard); the result would be a head whose mouth turns and whose chin stays.
+crease, where the border would be arbitrary), or the cut runs through the face: of the border in front of the head
+(within 45 degrees of the direction the figure faces, taken from foot -> toe base) more than 25 % lies in the face
+zone (above `0.15 H` below the head joint) farther than `0.8 R` from the skull axis, i.e. on the outer surface of the
+head and not at a neck or collar. That happens when the torso seed is wrong (weights of a limb on the beard); the
+result would be a head whose mouth turns and whose chin stays. Measured: 0 % on nine sound figures, 100 % on three
+reproduced wrong cuts. Only the front is judged: long hair that lies on the shoulders puts a sound border as far out
+as the head at the sides and the back, and a neck that is thin compared with the head puts the collar "far out"
+when the radius is taken at the head joint (both were refused by the first version of this check, which then left
+those figures with `height`). Without the two foot joints there is no front and the face is not judged.
 
 Telemetry `rig`: `rigid_head` (the option), `rigid_head_mode` (the mode that was used: `height`, `connected`, or
 `none` when the option is off or no head joint was found), `rigid_head_region` = `{"requested": mode asked for,
 "head_joint": index, "head_vertices": vertices with share >= 0.5 (`height`: set to 1), "transition_vertices",
 "cut_length": length of the border on the surface in the normalised frame (largest box edge = 2), "face_cut": share
-of that border on the outer surface of the head (0 on a good cut; `connected` is refused above 0.1)}`. The worker log
+of the front border on the outer surface of the head (0 on a good cut; `connected` is refused above 0.25)}`. The worker log
 and `warnings` carry `rigid head: N vertices set to the head bone` (`height`) or `rigid head (connected): N vertices
 follow the head bone, M in the transition, cut length L`.
 
@@ -247,6 +252,12 @@ Limits of `connected`:
 - It needs the crease. A beard that runs into the chest without any groove is, for the mesh, a bump on the chest;
   the field then falls off through it and its lower part only follows partly. The same holds for a thick scarf or a
   high collar that merges smoothly with the chin: it may be counted to the head.
+- Long hair that lies on the shoulders and the back is welded to them in the mesh. `connected` takes it with the head
+  down to the shoulders and lets the share fall off below; at a 40 degree turn the strip where the hair meets the
+  shoulder stretches visibly. That is far better than `height` on such a figure (there the sleeves can follow the
+  head through free bones) but it is not hair that swings. Detecting the contact and cutting the hair loose there was
+  tried on paper and dropped: the two surfaces are one in the mesh, a rigid hair mass would stretch the weld along
+  its whole length instead of in one strip. A wider mapping of the field (0.15 to 0.85) did not remove the strip.
 - Long hair that reaches below the chest joint is cut: above the shoulders it follows the head, in between the share
   falls off, below it belongs to the torso (also its spring-bone weights, which are removed there). Hair that hangs
   free of the body below that height does not swing with the head.

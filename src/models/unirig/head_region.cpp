@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace gufo::unirig {
 namespace {
@@ -365,7 +366,7 @@ std::size_t rigid_head_height(const std::vector<int>& parents, const std::vector
 bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<float>& rs,
                           const std::vector<int>& parents, const std::vector<Vec3>& joints, int head,
                           const HeadRegionOptions& o, std::vector<float>* share, HeadRegionStats* stats,
-                          std::string* reason, const std::vector<char>* torso_joint) {
+                          std::string* reason, const std::vector<char>* torso_joint, const Vec3* front) {
     auto fail = [&](const std::string& why) {
         if (reason) *reason = why;
         return false;
@@ -421,14 +422,40 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
     axis[1] /= static_cast<double>(n_head);
     const double skull = ztop - zh;
     auto radius = [&](std::size_t i) { return std::hypot(verts[i][0] - axis[0], verts[i][1] - axis[1]); };
-    std::vector<double> ring;
+    // skull radius by direction: 90th percentile of the horizontal distance of the skull vertices from the axis,
+    // per sector together with both neighbour sectors (the widest ring of the head in that direction, without the
+    // nose); rad = horizontal distance / radius of the vertex's sector
+    const int B = std::max(o.sectors, 3);
+    auto sector = [&](double dx, double dy) {
+        const int k = static_cast<int>(std::floor((std::atan2(dy, dx) + 3.14159265358979323846) / (2 * 3.14159265358979323846) * B));
+        return ((k % B) + B) % B;
+    };
+    std::vector<std::vector<double>> by_sector(B);
     for (std::size_t i = 0; i < V; ++i)
-        if (seed[i] == kHead && verts[i][kUp] <= zh + o.face_drop * skull) ring.push_back(radius(i));
+        if (seed[i] == kHead) by_sector[sector(verts[i][0] - axis[0], verts[i][1] - axis[1])].push_back(radius(i));
+    std::vector<double> sector_radius(B, 0.0);
     double skull_radius = 0;
-    if (!ring.empty()) {
-        std::sort(ring.begin(), ring.end());
-        skull_radius = ring.size() % 2 ? ring[ring.size() / 2] : (ring[ring.size() / 2 - 1] + ring[ring.size() / 2]) / 2;
+    int filled = 0;
+    for (int k = 0; k < B; ++k) {
+        std::vector<double> r = by_sector[k];
+        r.insert(r.end(), by_sector[(k + 1) % B].begin(), by_sector[(k + 1) % B].end());
+        r.insert(r.end(), by_sector[(k + B - 1) % B].begin(), by_sector[(k + B - 1) % B].end());
+        if (r.empty()) continue;
+        std::sort(r.begin(), r.end());
+        const double pos = 0.9 * static_cast<double>(r.size() - 1);
+        const std::size_t lo = static_cast<std::size_t>(pos), hi = std::min(lo + 1, r.size() - 1);
+        sector_radius[k] = r[lo] + (pos - static_cast<double>(lo)) * (r[hi] - r[lo]);
+        if (sector_radius[k] > 0) {
+            skull_radius += sector_radius[k];
+            ++filled;
+        }
     }
+    if (filled > 0) skull_radius /= filled;
+    for (double& r : sector_radius)
+        if (!(r > 0)) r = skull_radius;
+    auto rad = [&](std::size_t i) {
+        return radius(i) / sector_radius[sector(verts[i][0] - axis[0], verts[i][1] - axis[1])];
+    };
     if (!(skull > 0) || !(skull_radius > 0)) return fail("no skull above the head joint");
     const double zface = zh - o.face_drop * skull;
 
@@ -504,7 +531,7 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
 
     // per edge: is it in the face zone (above zface), and how far out (x R)
     auto edge_z = [&](const Edge& e) { return (double(verts[e.a][kUp]) + verts[e.b][kUp]) / 2; };
-    auto edge_rad = [&](const Edge& e) { return (radius(e.a) + radius(e.b)) / 2 / skull_radius; };
+    auto edge_rad = [&](const Edge& e) { return (rad(e.a) + rad(e.b)) / 2; };
 
     // harmonic field on the unknowns: conductance = dual length / edge length * crease factor. Creases on the
     // outer surface of the head near the head joint (mouth, under the nose) do not count.
@@ -605,17 +632,29 @@ bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face
     }
     st.cut_length = border_length(g, mark);
     st.torso_height = zlow;
-    double on_head = 0;
-    for (const Edge& e : g.edges)
-        if (mark[e.a] != mark[e.b] && edge_z(e) > zface && edge_rad(e) > o.face_cut_radius) on_head += e.dual;
-    st.face_cut = st.cut_length > 0 ? on_head / st.cut_length : 0.0;
+    // self-check, only where the face is: of the border in front of the skull axis (within the front cone), the
+    // share that lies in the face zone as far out as the head itself. Without a front direction nothing is judged.
+    st.face_cut = 0;
+    if (front != nullptr) {
+        const double fx = (*front)[0], fy = (*front)[1], fl = std::hypot(fx, fy);
+        double on_head = 0, in_front = 0;
+        if (fl > 0)
+            for (const Edge& e : g.edges) {
+                if (mark[e.a] == mark[e.b]) continue;
+                const double mx = (double(verts[e.a][0]) + verts[e.b][0]) / 2 - axis[0], my = (double(verts[e.a][1]) + verts[e.b][1]) / 2 - axis[1];
+                if (!((mx * fx + my * fy) / fl > o.front_cos * std::hypot(mx, my))) continue;
+                in_front += e.dual;
+                if (edge_z(e) > zface && edge_rad(e) > o.face_cut_radius) on_head += e.dual;
+            }
+        st.face_cut = in_front > 0 ? on_head / in_front : 0.0;
+    }
     if (stats) *stats = st;
     if (static_cast<double>(st.transition_vertices) > o.max_transition * static_cast<double>(st.head_vertices))
         return fail("no clean cut: " + std::to_string(st.transition_vertices) + " vertices between head and torso for " +
                     std::to_string(st.head_vertices) + " head vertices");
     if (st.face_cut > o.max_face_cut)
-        return fail("the cut runs through the head: " + std::to_string(static_cast<int>(st.face_cut * 100 + 0.5)) +
-                    " % of the border lies on the outer surface of the head near the head joint");
+        return fail("the cut runs through the face: " + std::to_string(static_cast<int>(st.face_cut * 100 + 0.5)) +
+                    " % of the border in front of the head lies on the outer surface of the head near the head joint");
     share->resize(V);
     for (std::size_t i = 0; i < V; ++i) (*share)[i] = static_cast<float>(u[i]);
     return true;
@@ -662,8 +701,22 @@ RigidHeadReport apply_rigid_head(const Skeleton& sk, const std::vector<Vec3>& ve
         }
         std::vector<float> share;
         std::string why;
+        // front of the figure: from the feet to the toes (vroid names); without them the face check is skipped
+        Vec3 front = {0, 0, 0};
+        int toes = 0;
+        for (const auto& pair : {std::pair<const char*, const char*>{"J_Bip_L_Foot", "J_Bip_L_ToeBase"}, {"J_Bip_R_Foot", "J_Bip_R_ToeBase"}}) {
+            int foot = -1, toe = -1;
+            for (std::size_t j = 0; j < sk.names.size(); ++j) {
+                if (sk.names[j] == pair.first) foot = static_cast<int>(j);
+                if (sk.names[j] == pair.second) toe = static_cast<int>(j);
+            }
+            if (foot < 0 || toe < 0) continue;
+            for (int a = 0; a < 3; ++a) front[a] += joints[toe][a] - joints[foot][a];
+            ++toes;
+        }
+        const bool has_front = toes > 0 && std::hypot(front[0], front[1]) > 1e-6f;
         if (connected_head_share(verts, faces, *rs, sk.parents, joints, r.head, o, &share, &r.stats, &why,
-                                 vroid ? &named : nullptr)) {
+                                 vroid ? &named : nullptr, has_front ? &front : nullptr)) {
             apply_head_share(sk.parents, r.head, share, rs);
             r.used = "connected";
             char buf[64];

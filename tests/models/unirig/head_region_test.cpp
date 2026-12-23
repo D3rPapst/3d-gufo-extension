@@ -6,7 +6,7 @@
 // "connected" falls back to "height".
 // With two arguments the test is a tool: <dump> <out> reads a mesh with weights and a skeleton (int32 V, F, J,
 // head; float verts[V*3] Z up; int32 faces[F*3]; int32 parents[J]; float joints[J*3]; float weights[V*J];
-// optional int32 torso_joint[J]) and writes the head share (float[V]) of mode "connected", for checks against
+// optional int32 torso_joint[J]; optional float front[3]) and writes the head share (float[V]) of mode "connected", for checks against
 // real figures.
 // Written with AI assistance (Claude Code), 2026-12-23.
 #include <algorithm>
@@ -25,6 +25,7 @@ namespace u = gufo::unirig;
 
 namespace {
 int failures = 0;
+const u::Vec3 kFront = {1, 0, 0};   // the figures face +x: the lobe is there
 void Expect(bool c, const std::string& what) {
     if (!c) {
         std::cerr << "FAIL: " << what << '\n';
@@ -155,13 +156,15 @@ int Tool(const char* in_path, const char* out_path) {
     std::vector<std::int32_t> mask32(J);
     std::vector<char> mask;
     if (in.read(reinterpret_cast<char*>(mask32.data()), J * sizeof(std::int32_t))) mask.assign(mask32.begin(), mask32.end());
+    u::Vec3 front = {0, 0, 0};
+    const bool has_front = static_cast<bool>(in.read(reinterpret_cast<char*>(front.data()), sizeof front));
     const std::vector<int> parents(parents32.begin(), parents32.end());
     std::vector<float> share;
     u::HeadRegionStats st;
     std::string why;
     const auto t0 = std::chrono::steady_clock::now();
     const bool ok = u::connected_head_share(v, f, rs, parents, joints, h[3], u::HeadRegionOptions(), &share, &st, &why,
-                                            mask.empty() ? nullptr : &mask);
+                                            mask.empty() ? nullptr : &mask, has_front ? &front : nullptr);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("connected: %s head_vertices %zu transition_vertices %zu cut_length %.4f face_cut %.3f torso_height %.3f seed_head %zu "
                 "seed_torso %zu solved %zu iterations %d seconds %.2f %s\n",
@@ -328,8 +331,8 @@ int main(int argc, char** argv) {
         // the lobe, and the self-check refuses that cut
         u::HeadRegionOptions old = opt;
         old.torso_drop = -100;
-        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, old, &share, &st, &why) &&
-                   why.find("the cut runs through the head: ") == 0 && st.face_cut > opt.max_face_cut,
+        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, old, &share, &st, &why, nullptr, &kFront) &&
+                   why.find("the cut runs through the face: ") == 0 && st.face_cut > 0.5,
                "high chest joint without the limit: the cut through the lobe is refused (" + why + ")");
     }
 
@@ -346,13 +349,29 @@ int main(int argc, char** argv) {
         std::vector<float> share, ref = rs;
         u::HeadRegionStats st;
         std::string why;
-        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why) &&
-                   why.find("the cut runs through the head: ") == 0 && st.face_cut > 0.2,
+        Expect(!u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why, nullptr, &kFront) &&
+                   why.find("the cut runs through the face: ") == 0 && st.face_cut > 0.5,
                "wrong torso seed in the lobe: the cut through the head is refused (" + why + ")");
-        const u::RigidHeadReport r = u::apply_rigid_head(sk, m.v, m.f, sk.joints, "connected", opt, &rs);
+        // the whole step takes the front from the feet: foot -> toe base points to +x
+        u::Skeleton skf = sk;
+        for (const char* nm : {"J_Bip_L_Foot", "J_Bip_L_ToeBase"}) {
+            skf.joints.push_back({std::string(nm) == "J_Bip_L_ToeBase" ? 0.3f : 0.1f, 0.1f, -0.95f});
+            skf.tails.push_back(skf.joints.back());
+            skf.parents.push_back(std::string(nm) == "J_Bip_L_ToeBase" ? static_cast<int>(skf.joints.size()) - 2 : 0);
+            skf.names.push_back(nm);
+        }
+        std::vector<float> rsf(m.v.size() * skf.joints.size(), 0.f), reff;
+        for (std::size_t i = 0; i < m.v.size(); ++i) std::copy(rs.begin() + i * J, rs.begin() + (i + 1) * J, rsf.begin() + i * skf.joints.size());
+        reff = rsf;
+        const u::RigidHeadReport r = u::apply_rigid_head(skf, m.v, m.f, skf.joints, "connected", opt, &rsf);
+        u::rigid_head_height(skf.parents, m.v, skf.joints, head, &reff);
+        Expect(rsf == reff, "wrong torso seed in the lobe: the fallback gives the weights of mode height");
+        // without feet there is no front and the face is not judged: the cut through the lobe passes
+        Expect(u::apply_rigid_head(sk, m.v, m.f, sk.joints, "connected", opt, &rs).used == "connected", "no front direction: the face check is skipped");
+        rs = ref;
         u::rigid_head_height(sk.parents, m.v, sk.joints, head, &ref);
-        Expect(r.used == "height" && rs == ref && r.warnings.size() == 2 &&
-                   r.warnings[0].find("found no clean cut (the cut runs through the head") != std::string::npos,
+        Expect(r.used == "height" && r.warnings.size() == 2 &&
+                   r.warnings[0].find("found no clean cut (the cut runs through the face") != std::string::npos,
                "wrong torso seed in the lobe: fallback to height with a warning");
         // the same vertices on a spring bone (a joint outside torso_joint) seed nothing: the lobe follows the head
         std::vector<char> named(J, 1);
@@ -369,6 +388,25 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < m.v.size(); ++i)
                 if (InLobe(m.v[i])) lobe_min = std::min(lobe_min, share[i]);
         Expect(ok && lobe_min >= 0.85f, "joints outside torso_joint do not seed the torso (" + why + ")");
+    }
+
+    // ---- the face check looks only at the front: the same wrong seed at the BACK of the head (as hair that lies
+    // on the back would give a border as far out as the head) is not refused when the front is +x
+    {
+        const Figure m = MakeFigure(Shape::kBeard);
+        const u::Skeleton sk = MakeSkeleton(jz);
+        std::vector<float> rs = MakeWeights(m, jz, true);
+        for (std::size_t i = 0; i < m.v.size(); ++i)
+            if (Rxy(m.v[i]) > 0.4 && m.v[i][2] < 0.35f && m.v[i][2] >= -0.15f) {
+                std::fill(rs.begin() + i * J, rs.begin() + (i + 1) * J, 0.f);
+                rs[i * J + 0] = 1.f;
+            }
+        const u::Vec3 back = {-1, 0, 0};
+        std::vector<float> share;
+        u::HeadRegionStats st;
+        std::string why;
+        Expect(u::connected_head_share(m.v, m.f, rs, sk.parents, sk.joints, head, opt, &share, &st, &why, nullptr, &back) && st.face_cut == 0.0,
+               "a border on the head away from the front is not judged (" + why + ")");
     }
 
     // ---- no beard: head and neck against the torso

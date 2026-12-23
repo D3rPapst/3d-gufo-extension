@@ -6,7 +6,7 @@
 //              and a torso seed with conductances that are small across concave creases (collar, the groove
 //              under a beard), so a beard, long ears or hair below the head joint stay with the head and the
 //              border follows the crease. The border is soft (see connected_head_share). A border that runs over
-//              the outer surface of the head (through the face) is refused.
+//              the outer surface of the head in front (through the face or a beard) is refused.
 // CPU only, no weights needed. See docs/models/unirig.md.
 // Written with AI assistance (Claude Code), 2026-12-23.
 #pragma once
@@ -73,12 +73,15 @@ struct HeadRegionOptions {
     int concavity_smooth = 2;      // umbrella smoothing steps of the per-vertex concavity
     int near_distance = 4;         // joints up to this tree distance from the head never seed the torso by weight
     // Sizes below are fractions of the skull height H (highest skull vertex - head joint) or of the skull radius R
-    // (median horizontal distance of the skull vertices in the lowest face_drop * H from the skull axis).
+    // in the direction of the point: the 90th percentile of the horizontal distance of the skull vertices from the
+    // skull axis, per sector of 360 / sectors degrees together with both neighbour sectors.
+    int sectors = 16;
     double torso_drop = 0.5;       // the torso seed by height starts at least this far (x H) below the head joint
     double face_drop = 0.15;       // the face zone reaches this far (x H) below the head joint
-    double face_radius_low = 0.65, face_radius_high = 0.8;   // creases in the face zone count fully below / not above (x R)
-    double face_cut_radius = 0.9;  // a border in the face zone beyond this radius (x R) lies on the head itself
-    double max_face_cut = 0.1;     // more than this share of the border on the head itself = the cut runs through the head
+    double face_radius_low = 0.5, face_radius_high = 0.62;   // creases in the face zone count fully below / not above (x R)
+    double face_cut_radius = 0.8;  // a border in the face zone beyond this radius (x R) lies on the head itself
+    double front_cos = 0.7071;     // the face check looks at the border within this cone around the front direction (45 degrees)
+    double max_face_cut = 0.25;    // more than this share of the front border on the head itself = the cut runs through the face
     double share_low = 0.3, share_high = 0.7;   // field values mapped to head share 0 and 1 (smoothstep between)
     int share_smooth = 5;          // umbrella smoothing steps of the share: the seam is at least a few edges wide
     double max_transition = 0.35;  // more transition vertices than this fraction of the head vertices = no clean cut
@@ -91,7 +94,7 @@ struct HeadRegionStats {
     std::size_t transition_vertices = 0;   // 0.05 < share < 0.95
     std::size_t seed_head = 0, seed_torso = 0, solved = 0;
     double cut_length = 0;                 // length of the border share = 0.5 on the surface, in the units of `verts`
-    double face_cut = 0;                   // share of that border on the outer surface of the head (0 = none)
+    double face_cut = 0;                   // share of the border in front of the head that lies on the head itself (0 = none)
     double torso_height = 0;               // the torso seed by height lies below this (up axis)
     int iterations = 0;
 };
@@ -101,11 +104,14 @@ struct HeadRegionStats {
 // the same frame. torso_joint [J] (optional) marks the joints whose vertices may seed the torso by weight; joints
 // of unknown meaning (spring bones) should be left out. false + reason when there is no clean cut: no vertex above
 // the head joint, nothing that seeds the torso, the solver does not converge, the transition is wider than
-// max_transition, or the border runs over the head itself (max_face_cut).
+// max_transition, or the border runs through the face (max_face_cut). front (optional, horizontal part used) is the
+// direction the figure faces: only the border in front of the head is judged, because long hair that lies on the
+// shoulders puts a sound border as far out as the head at the sides and the back. Without it the face is not judged.
 bool connected_head_share(const std::vector<Vec3>& verts, const std::vector<Face>& faces, const std::vector<float>& rs,
                           const std::vector<int>& parents, const std::vector<Vec3>& joints, int head,
                           const HeadRegionOptions& o, std::vector<float>* share, HeadRegionStats* stats,
-                          std::string* reason, const std::vector<char>* torso_joint = nullptr);
+                          std::string* reason, const std::vector<char>* torso_joint = nullptr,
+                          const Vec3* front = nullptr);
 
 // Writes the share into the weights: the head joint and its descendants get t of a row (their distribution is
 // kept; all of it goes to the head joint when they had none), the other joints 1 - t (distribution kept; the
@@ -132,7 +138,8 @@ struct RigidHeadReport {
 
 // The whole step of the pipeline: finds the head joint, applies `mode` to rs and falls back from "connected" to
 // "height" when there is no clean cut. In a skeleton with vroid names only the named joints ("J_Bip_...") seed
-// the torso by weight, the free spring bones do not.
+// the torso by weight, the free spring bones do not, and the front of the figure for the face check comes from the
+// feet (foot -> toe base).
 RigidHeadReport apply_rigid_head(const Skeleton& sk, const std::vector<Vec3>& verts, const std::vector<Face>& faces,
                                  const std::vector<Vec3>& joints, const std::string& mode,
                                  const HeadRegionOptions& o, std::vector<float>* rs);
