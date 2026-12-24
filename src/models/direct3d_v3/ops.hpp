@@ -1,5 +1,5 @@
-// Direct3D-V3: the few HIP kernels the model needs beyond Hi3D's building blocks
-// (src/models/hi3d/hip_ops.hpp: device arrays, F16 GEMMs, LayerNorm, modulation, fused head-96
+// Direct3D-V3: the few HIP kernels the model needs beyond the general building blocks
+// (src/core/hip/ops.hpp: device arrays, F16 GEMMs, LayerNorm, modulation, fused head-96
 // attention). All run on the default stream and throw std::runtime_error on a HIP error.
 // Written with AI assistance (Claude Code), 2026-12-13.
 #pragma once

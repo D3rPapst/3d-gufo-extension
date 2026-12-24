@@ -154,7 +154,7 @@ bool refine_mesh(RefineBackend& backend, const Mesh& coarse, const std::uint8_t*
     rep.Stop();
     result->seconds_encode = since(t0);
 
-    TorchCpuGenerator generator(o.seed);
+    numeric::TorchCpuGenerator generator(o.seed);
     Mesh mesh;
     AdaptiveVoxels vox = adaptive_voxelize(coarse, PipelineConfig::structure_res[0], PipelineConfig::voxel_budget[0]);
     for (int pass = 0; pass <= target; ++pass) {

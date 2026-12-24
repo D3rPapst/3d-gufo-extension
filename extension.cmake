@@ -312,24 +312,31 @@ gufo3d_hip_model(gufo3d_trellis2
               src/models/trellis2/sparse_dec.hip
   LINK_LIBRARIES gufo3d_trellis2_cpu gufo3d_qi_hip gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas
   HIP_OPTIONS -O3 -ffp-contract=off)
+# General HIP building blocks (device arrays, GEMMs, LayerNorm, attention, allocator): MIT
+# infrastructure of this package, used by Hi3D, Direct3D-V3 and UniRig and exported for others.
+# Same HIP options as the Hi3D library it was split from.
+gufo3d_hip_model(gufo3d_hip_ops
+  HIP_SOURCES src/core/hip/ops.hip
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  HIP_OPTIONS -O3)
 gufo3d_hip_model(gufo3d_hi3d
   DEFINE GUFO_HI3D_HIP
   SOURCES src/models/hi3d/runner.cpp
   HIP_SOURCES src/models/hi3d/hip_ops.hip src/models/hi3d/encoder_hip.hip src/models/hi3d/dit_hip.hip
               src/models/hi3d/decoder_hip.hip
-  LINK_LIBRARIES gufo3d_hi3d_cpu gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  LINK_LIBRARIES gufo3d_hi3d_cpu gufo3d_hip_ops gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
 gufo3d_hip_model(gufo3d_direct3d_v3
-  DEFINE GUFO_DIRECT3D_V3_HIP GUFO_HI3D_HIP
+  DEFINE GUFO_DIRECT3D_V3_HIP
   SOURCES src/models/direct3d_v3/runner.cpp
   HIP_SOURCES src/models/direct3d_v3/ops.hip src/models/direct3d_v3/dino.hip src/models/direct3d_v3/dit.hip
-  LINK_LIBRARIES gufo3d_direct3d_v3_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  LINK_LIBRARIES gufo3d_direct3d_v3_cpu gufo3d_hip_ops gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
 gufo3d_hip_model(gufo3d_unirig
-  DEFINE GUFO_UNIRIG_HIP GUFO_HI3D_HIP
+  DEFINE GUFO_UNIRIG_HIP
   SOURCES src/models/unirig/runner.cpp
   HIP_SOURCES src/models/unirig/net.hip
-  LINK_LIBRARIES gufo3d_unirig_cpu gufo3d_hi3d gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
+  LINK_LIBRARIES gufo3d_unirig_cpu gufo3d_hip_ops gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
 # object_generation providers (Gufo's experimental 3D capability, `gufo serve object-generation`,
 # POST /v1/3d/generations). gufo3d_provider is the registration target: probes, request checks,
@@ -384,7 +391,7 @@ endforeach()
 # (hosts without gufo_extension_export simply have no dependents).
 if(COMMAND gufo_extension_export)
   foreach(name gufo3d_mesh_print gufo3d_xatlas gufo3d_triposg_cpu gufo3d_trellis2_cpu gufo3d_unirig_cpu
-               gufo3d_qi_hip gufo3d_triposg gufo3d_hi3d gufo3d_provider)
+               gufo3d_qi_hip gufo3d_triposg gufo3d_hip_ops gufo3d_provider)
     gufo_extension_export(TARGET ${name} NAME ${name})
   endforeach()
 endif()

@@ -15,11 +15,11 @@ struct VitDev {
     bool clip = false;
     float eps = 0;
     int grid = 0;
-    gpu::Linear patch;
-    gpu::F32 cls, pos, pre_w, pre_b, final_w, final_b;
+    hipops::Linear patch;
+    hipops::F32 cls, pos, pre_w, pre_b, final_w, final_b;
     struct Layer {
-        gpu::F32 ln1_w, ln1_b, ln2_w, ln2_b, ls1, ls2;
-        gpu::Linear qkv, out, fc1, fc2;
+        hipops::F32 ln1_w, ln1_b, ln2_w, ln2_b, ls1, ls2;
+        hipops::Linear qkv, out, fc1, fc2;
     };
     std::vector<Layer> layers;
 };
@@ -29,7 +29,7 @@ void upload_vit(VitDev* d, const VitWeights& w) {
     d->clip = w.clip;
     d->eps = w.eps;
     d->grid = w.grid;
-    gpu::make_linear(&d->patch, w.patch_wt, w.patch_b, P, W, false);
+    hipops::make_linear(&d->patch, w.patch_wt, w.patch_b, P, W, false);
     d->cls.upload(w.cls);
     d->pos.upload(w.pos);
     if (w.clip) {
@@ -50,15 +50,15 @@ void upload_vit(VitDev* d, const VitWeights& w) {
             o.ls1.upload(l.ls1);
             o.ls2.upload(l.ls2);
         }
-        gpu::make_linear(&o.qkv, l.qkv_wt, l.qkv_b, W, 3 * W, false);
-        gpu::make_linear(&o.out, l.out_wt, l.out_b, W, W, false);
-        gpu::make_linear(&o.fc1, l.fc1_wt, l.fc1_b, W, M, false);
-        gpu::make_linear(&o.fc2, l.fc2_wt, l.fc2_b, M, W, false);
+        hipops::make_linear(&o.qkv, l.qkv_wt, l.qkv_b, W, 3 * W, false);
+        hipops::make_linear(&o.out, l.out_wt, l.out_b, W, W, false);
+        hipops::make_linear(&o.fc1, l.fc1_wt, l.fc1_b, W, M, false);
+        hipops::make_linear(&o.fc2, l.fc2_wt, l.fc2_b, M, W, false);
     }
 }
 
 // tokens (device) [1 + g^2, W]; DINOv2: after the final LayerNorm. CLIP: pooled (device) [W].
-void forward(gpu::Context& ctx, const VitDev& w, const float* pixels, int size, gpu::F32* x, gpu::F32* pooled) {
+void forward(hipops::Context& ctx, const VitDev& w, const float* pixels, int size, hipops::F32* x, hipops::F32* pooled) {
     const int g = size / EncoderConfig::patch, W = EncoderConfig::width, H = EncoderConfig::heads, D = W / H,
               M = EncoderConfig::mlp, P = 3 * EncoderConfig::patch * EncoderConfig::patch, N = 1 + g * g;
     if (g != w.grid) throw std::runtime_error("Hi3D encoder: input size does not match the position table");
@@ -73,19 +73,19 @@ void forward(gpu::Context& ctx, const VitDev& w, const float* pixels, int size, 
                             pixels[(static_cast<std::size_t>(c) * size + py * EncoderConfig::patch + ky) * size +
                                    px * EncoderConfig::patch + kx];
         }
-    gpu::F32 rd;
+    hipops::F32 rd;
     rd.upload(rows);
     x->resize(static_cast<std::size_t>(N) * W);
-    gpu::linear(ctx, rd.data(), g * g, w.patch, x->data() + W);
+    hipops::linear(ctx, rd.data(), g * g, w.patch, x->data() + W);
     rd.reset();
-    gpu::copy(x->data(), w.cls.data(), static_cast<std::size_t>(W));
-    gpu::add_gated(x->data(), w.pos.data(), x->size(), static_cast<int>(x->size()), nullptr);
-    if (w.clip) gpu::layer_norm(x->data(), N, W, w.pre_w.data(), w.pre_b.data(), w.eps, x->data());
-    gpu::F32 h(x->size()), qkv(x->size() * 3), a(x->size()), m(static_cast<std::size_t>(N) * M);
+    hipops::copy(x->data(), w.cls.data(), static_cast<std::size_t>(W));
+    hipops::add_gated(x->data(), w.pos.data(), x->size(), static_cast<int>(x->size()), nullptr);
+    if (w.clip) hipops::layer_norm(x->data(), N, W, w.pre_w.data(), w.pre_b.data(), w.eps, x->data());
+    hipops::F32 h(x->size()), qkv(x->size() * 3), a(x->size()), m(static_cast<std::size_t>(N) * M);
     for (const VitDev::Layer& l : w.layers) {
-        gpu::layer_norm(x->data(), N, W, l.ln1_w.data(), l.ln1_b.data(), w.eps, h.data());
-        gpu::linear(ctx, h.data(), N, l.qkv, qkv.data());
-        gpu::AttentionArgs at;
+        hipops::layer_norm(x->data(), N, W, l.ln1_w.data(), l.ln1_b.data(), w.eps, h.data());
+        hipops::linear(ctx, h.data(), N, l.qkv, qkv.data());
+        hipops::AttentionArgs at;
         at.q = qkv.data();
         at.q_stride = 3 * W;
         at.k = qkv.data() + W;
@@ -98,28 +98,28 @@ void forward(gpu::Context& ctx, const VitDev& w, const float* pixels, int size, 
         at.heads = H;
         at.d = D;
         at.scale = 1.f / std::sqrt(static_cast<float>(D));
-        gpu::attention(ctx, at);
-        gpu::linear(ctx, a.data(), N, l.out, h.data());
-        gpu::add_gated(x->data(), h.data(), x->size(), W, w.clip ? nullptr : l.ls1.data());
-        gpu::layer_norm(x->data(), N, W, l.ln2_w.data(), l.ln2_b.data(), w.eps, h.data());
-        gpu::linear(ctx, h.data(), N, l.fc1, m.data());
-        if (w.clip) gpu::quick_gelu(m.data(), m.size());
-        else gpu::gelu_erf(m.data(), m.size());
-        gpu::linear(ctx, m.data(), N, l.fc2, h.data());
-        gpu::add_gated(x->data(), h.data(), x->size(), W, w.clip ? nullptr : l.ls2.data());
+        hipops::attention(ctx, at);
+        hipops::linear(ctx, a.data(), N, l.out, h.data());
+        hipops::add_gated(x->data(), h.data(), x->size(), W, w.clip ? nullptr : l.ls1.data());
+        hipops::layer_norm(x->data(), N, W, l.ln2_w.data(), l.ln2_b.data(), w.eps, h.data());
+        hipops::linear(ctx, h.data(), N, l.fc1, m.data());
+        if (w.clip) hipops::quick_gelu(m.data(), m.size());
+        else hipops::gelu_erf(m.data(), m.size());
+        hipops::linear(ctx, m.data(), N, l.fc2, h.data());
+        hipops::add_gated(x->data(), h.data(), x->size(), W, w.clip ? nullptr : l.ls2.data());
     }
     if (w.clip) {
         pooled->resize(static_cast<std::size_t>(W));
-        gpu::layer_norm(x->data(), 1, W, w.final_w.data(), w.final_b.data(), w.eps, pooled->data());
+        hipops::layer_norm(x->data(), 1, W, w.final_w.data(), w.final_b.data(), w.eps, pooled->data());
     } else {
-        gpu::layer_norm(x->data(), N, W, w.final_w.data(), w.final_b.data(), w.eps, x->data());
+        hipops::layer_norm(x->data(), N, W, w.final_w.data(), w.final_b.data(), w.eps, x->data());
     }
 }
 
 }  // namespace
 
 struct EncoderHip::Impl {
-    std::unique_ptr<gpu::Context> ctx;
+    std::unique_ptr<hipops::Context> ctx;
     VitDev dino, clip;
     std::size_t bytes = 0;
 };
@@ -131,7 +131,7 @@ std::size_t EncoderHip::device_bytes() const { return impl_->bytes; }
 std::unique_ptr<EncoderHip> EncoderHip::Create(const std::filesystem::path& dir, std::string* error) {
     try {
         auto impl = std::make_unique<Impl>();
-        impl->ctx = gpu::Context::Create(error);
+        impl->ctx = hipops::Context::Create(error);
         if (!impl->ctx) return nullptr;
         {
             VitWeights w;
@@ -144,7 +144,7 @@ std::unique_ptr<EncoderHip> EncoderHip::Create(const std::filesystem::path& dir,
             upload_vit(&impl->clip, w);
         }
         impl->bytes = 2ull * 304u * 1000000u * 4u;   // ~304 M parameters per tower, F32
-        gpu::synchronize();
+        hipops::synchronize();
         return std::unique_ptr<EncoderHip>(new EncoderHip(std::move(impl)));
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -158,7 +158,7 @@ bool EncoderHip::Encode(const std::uint8_t* rgba, int width, int height, std::ve
         int side = 0;
         const std::vector<std::uint8_t> square = prepare_image(rgba, width, height, &side);
         const std::vector<float> dp = dino_pixels(square, side), cp = clip_pixels(square, side);
-        gpu::F32 dx, cx, pooled;
+        hipops::F32 dx, cx, pooled;
         forward(*impl_->ctx, impl_->dino, dp.data(), EncoderConfig::dino_size, &dx, nullptr);
         forward(*impl_->ctx, impl_->clip, cp.data(), EncoderConfig::clip_size, &cx, &pooled);
         const std::vector<float> dt = dx.download(), pv = pooled.download();

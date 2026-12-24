@@ -11,13 +11,13 @@
 #include <vector>
 
 #include "src/models/gufo3d/tensor_file.hpp"
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/unirig/net.hpp"
 
 namespace gufo::unirig {
 namespace {
 
-namespace gpu = hi3d::gpu;
+namespace gpu = hipops;
 using gpu::F32;
 using gpu::I32;
 using gpu::Linear;
@@ -172,7 +172,7 @@ struct Norm {
 class Loader {
 public:
     bool Open(const std::filesystem::path& p, std::string* error) { return f_.Open(p, error); }
-    // name.weight [out, in] (+ name.bias), stored transposed for hi3d::gpu::linear.
+    // name.weight [out, in] (+ name.bias), stored transposed for hipops::linear.
     void lin(const std::string& name, Linear* l, bool bias = true) {
         const auto shape = f_.Shape(name + ".weight");
         if (shape.size() != 2) throw std::runtime_error("UniRig weights: " + name + ".weight missing or not 2-D");

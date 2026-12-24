@@ -9,12 +9,12 @@
 #include "src/models/direct3d_v3/dino.hpp"
 #include "src/models/direct3d_v3/ops.hpp"
 #include "src/models/gufo3d/tensor_file.hpp"
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/trellis2/dinov3.hpp"
 
 namespace gufo::direct3d_v3 {
 
-namespace hg = gufo::hi3d::gpu;
+namespace hg = gufo::hipops;
 
 std::filesystem::path dino_weights_file(const std::filesystem::path& p) {
     std::error_code ec;

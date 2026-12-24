@@ -6,7 +6,7 @@
 // Same layout as TRELLIS.2's ViT-L port (trellis2/dinov3*.cpp: patch rows, 2-D RoPE on the patch
 // tokens with theta 100, LayerScale), generalised: width 1280, 20 heads, 32 layers and a SwiGLU
 // MLP (down(silu(gate(x)) * up(x))). The weights are read from the HF safetensors directly
-// (q / k / v and gate / up fused on load, k has no bias). GPU path on Hi3D's HIP blocks, FP32
+// (q / k / v and gate / up fused on load, k has no bias). GPU path on the general HIP blocks (src/core/hip), FP32
 // weights (the encoder runs once per stage).
 // Written with AI assistance (Claude Code), 2026-12-13.
 #pragma once

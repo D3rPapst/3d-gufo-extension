@@ -182,7 +182,7 @@ void TestScheduler() {
            "guidance 4 / 10 t^2 / off");
     Expect(h::model_calls(s) >= 50 && h::model_calls(s) <= 100, "model calls per pass");
     // torch.manual_seed(42); torch.randn(4, 4)
-    const std::vector<float> r = h::torch_randn(16, 42);
+    const std::vector<float> r = gufo::numeric::torch_randn(16, 42);
     const float expect[16] = {1.9269f, 1.4873f, 0.9007f, -2.1055f, 0.6784f, -1.2345f, -0.0431f, -1.6047f,
                               -0.7521f, 1.6487f, -0.3925f, -1.4036f, -0.7279f, -0.5594f, -0.7688f, 0.7624f};
     double d = 0;

@@ -11,7 +11,7 @@
 #include "src/models/direct3d_v3/dino.hpp"
 #include "src/models/direct3d_v3/dit.hpp"
 #include "src/models/direct3d_v3/pipeline.hpp"
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/trellis2/glb_writer.hpp"
 #include "src/models/trellis2/mesh_post.hpp"
 #include "src/models/trellis2/mesh_preview.hpp"
@@ -37,7 +37,7 @@ public:
     bool PrepareStage(const StageConfig& stage, std::string* error) override {
         if (dit_ && dit_->stage().resolution == stage.resolution) return true;
         dit_.reset();
-        hi3d::gpu::trim_cache();
+        hipops::trim_cache();
         dit_ = DitHip::Create(dir_ / ("shape_transformers_" + std::to_string(stage.resolution)) / "model.safetensors",
                               stage, error);
         return dit_ != nullptr;
@@ -55,7 +55,7 @@ public:
     void EndJob() {
         dit_.reset();
         dino_.reset();
-        hi3d::gpu::trim_cache();
+        hipops::trim_cache();
     }
     std::size_t bytes() const { return (dit_ ? dit_->device_bytes() : 0) + (dino_ ? dino_->device_bytes() : 0); }
 

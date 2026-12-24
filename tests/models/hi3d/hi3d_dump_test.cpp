@@ -135,7 +135,7 @@ void StageInput(Ctx& c) {
     const std::vector<h::Coord> coords = Coords4(lat.Ints("coords"));
     const std::size_t n = coords.size();
     const h::Schedule s = h::make_schedule(h::SamplerConfig::steps, n);
-    const std::vector<float> noise = h::torch_randn(n * 32, 42);
+    const std::vector<float> noise = gufo::numeric::torch_randn(n * 32, 42);
     std::vector<float> cond(static_cast<std::size_t>(h::DitConfig::cond_tokens) * h::DitConfig::cond_dim, 0.f);
     h::DitTrace trace;
     h::DitForwardOptions opt;

@@ -9,7 +9,7 @@
 #include <limits>
 
 #include "src/models/direct3d_v3/preprocess.hpp"
-#include "src/models/hi3d/scheduler.hpp"
+#include "src/core/numeric/torch_random.hpp"
 #include "src/models/trellis2/mesh_post.hpp"
 
 namespace gufo::direct3d_v3 {
@@ -90,7 +90,7 @@ bool generate(Backend& backend, const Mesh& coarse, const std::uint8_t* rgba, in
     std::vector<std::uint8_t> prepared;
     if (!prepare_image(rgba, width, height, &prepared, error)) return false;
 
-    hi3d::TorchCpuGenerator gen(o.seed);
+    numeric::TorchCpuGenerator gen(o.seed);
     Mesh mesh = coarse;
     out->stages.clear();
     for (std::size_t si = 0; si < run.size(); ++si) {

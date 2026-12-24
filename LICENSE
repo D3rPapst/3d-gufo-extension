@@ -5,9 +5,10 @@ SPDX-License-Identifier: MIT AND Apache-2.0 AND BSD-3-Clause AND LicenseRef-Hi3D
 The code in this repository is licensed under the MIT License printed at the end of this file,
 with the following exceptions. NOTICE lists every ported project with its copyright notice.
 
-1. src/models/hi3d/ is NOT under the MIT License.
-   The directory is a C++/HIP port of the inference code of Hi3D v1.0
-   (https://github.com/hi3d-official/Hi3Dv1.0). It is a derivative of the Hi3D Materials and is
+1. src/models/hi3d/, tools/hi3d/ and tests/models/hi3d/ are NOT under the MIT License.
+   src/models/hi3d/ is a C++/HIP port of the inference code of Hi3D v1.0
+   (https://github.com/hi3d-official/Hi3Dv1.0), with its table generator and tests in the
+   other two directories. It is a derivative of the Hi3D Materials and is
    licensed under the Hi3D Open License Agreement Version 1.0
    (LicenseRef-Hi3D-Open-License-1.0); full text in licenses/hi3d.txt, Hi3D's notice in
    licenses/hi3d-notice.txt. The agreement has conditions the MIT License does not have, among
@@ -15,8 +16,12 @@ with the following exceptions. NOTICE lists every ported project with its copyri
    commercial products and services (section 7), the duty to apply for a separate written
    licence above 200,000 monthly active users or USD 1,000,000 of monthly revenue (section 5)
    and its Acceptable Use Policy (section 6, Schedule 1). README.md summarises them.
-   The whole directory is treated this way, including the general HIP helpers in it that other
-   models of this repository use. Parts of it that come from other projects keep those
+   Only the Hi3D provider uses these directories. The other models (TripoSG, TRELLIS.2,
+   Direct3D-V3, UniRig) and extensions that build on this package include no file from them:
+   the general HIP building blocks they share with Hi3D (device arrays, GEMMs, LayerNorm,
+   attention, allocator) are src/core/hip/, and the PyTorch-compatible random generator is
+   src/core/numeric/; both are infrastructure of this project under the MIT License and port
+   no Hi3D code. Parts of the Hi3D directories that come from other projects keep those
    projects' licences (NOTICE): the FlexiCubes tables in flexicubes_tables.inc are
    Apache-2.0, and the TRELLIS, Point Transformer V3 and O-CNN parts Hi3D builds on are MIT.
 

@@ -9,11 +9,11 @@
 #include "src/models/direct3d_v3/dit.hpp"
 #include "src/models/direct3d_v3/ops.hpp"
 #include "src/models/gufo3d/tensor_file.hpp"
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 
 namespace gufo::direct3d_v3 {
 
-namespace hg = gufo::hi3d::gpu;
+namespace hg = gufo::hipops;
 
 namespace {
 
@@ -36,7 +36,7 @@ struct Reader {
         if (!tf.ReadF32(name, count, &v, error)) throw std::runtime_error(error && !error->empty() ? *error : name);
         return v;
     }
-    // nn.Linear [out, in] -> hi3d Linear (transposed); `bias` may be absent.
+    // nn.Linear [out, in] -> hipops::Linear (transposed); `bias` may be absent.
     void Linear(hg::Linear* l, const std::string& name, int in, int out, bool bias, bool half) {
         const auto w = Read(name + ".weight", static_cast<std::size_t>(in) * out);
         std::vector<float> b;

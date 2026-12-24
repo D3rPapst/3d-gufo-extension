@@ -206,7 +206,7 @@ void StageDit(Ctx& c) {
         !Open(&lat, c.dump / "p1_latents.safetensors"))
         return;
     const auto coords = Coords(lat.Ints("coords"), 4);
-    const auto noise = h::torch_randn(coords.size() * 32, 42);
+    const auto noise = gufo::numeric::torch_randn(coords.size() * 32, 42);
     const h::Schedule s = h::make_schedule(25, coords.size());
     h::DitTrace tr;
     h::DitForwardOptions o;
@@ -238,7 +238,7 @@ void StageCall0(Ctx& c) {
     const auto coords = Coords(d.Ints("coords"), 4);
     const auto x = d.Floats("x");
     const float t = d.Floats("t")[0];
-    const auto noise = h::torch_randn(coords.size() * 32, 42);
+    const auto noise = gufo::numeric::torch_randn(coords.size() * 32, 42);
     Expect(RelL2(noise, x) < 1e-5, "our torch.randn equals the probe's noise " + Rel(noise, x));
     for (int neg = 0; neg < 2; ++neg) {
         std::vector<float> v;
@@ -392,7 +392,7 @@ void StageProfile(Ctx& c) {
         return;
     const auto cond = enc.Floats("cond");
     c.dit.reset();
-    g::trim_cache();
+    gufo::hipops::trim_cache();
     struct Pass {
         const char* name;
         const char* model;
@@ -410,7 +410,7 @@ void StageProfile(Ctx& c) {
         }
         std::cout << "  " << p.name << ": " << p.model << " loaded in " << Seconds(t0) << " s, " << p.coords.size()
                   << " voxels\n";
-        const auto x = h::torch_randn(p.coords.size() * 32, 42);
+        const auto x = gufo::numeric::torch_randn(p.coords.size() * 32, 42);
         const float t = 1000.f * h::make_schedule(25, p.coords.size()).timesteps[0];
         for (int neg = 0; neg < 2; ++neg) {
             std::vector<float> v;
@@ -424,22 +424,22 @@ void StageProfile(Ctx& c) {
             t0 = std::chrono::steady_clock::now();
             for (int r = 0; r < 2; ++r) dit->Forward(x.data(), p.coords, t, neg != 0, &v, nullptr, &e);
             const double steady = Seconds(t0) / 2;
-            g::profile_enable(true);
+            gufo::hipops::profile_enable(true);
             t0 = std::chrono::steady_clock::now();
             dit->Forward(x.data(), p.coords, t, neg != 0, &v, nullptr, &e);
             const double profiled = Seconds(t0);
-            g::profile_enable(false);
+            gufo::hipops::profile_enable(false);
             std::cout << "  " << p.name << ", " << what << ": first call " << first << " s (with GEMM tuning), steady "
                       << steady << " s, profiled " << profiled << " s\n";
-            for (const auto& l : g::profile_take())
+            for (const auto& l : gufo::hipops::profile_take())
                 std::printf("      %-48s %8.3f s %5.1f %%  %lld calls\n", l.name.c_str(), l.seconds,
                             100.0 * l.seconds / std::max(profiled, 1e-9), l.count);
             std::fflush(stdout);
         }
         dit.reset();
-        g::trim_cache();
+        gufo::hipops::trim_cache();
     }
-    for (const auto& l : g::gemm_tuning_report()) std::cout << "  " << l << "\n";
+    for (const auto& l : gufo::hipops::gemm_tuning_report()) std::cout << "  " << l << "\n";
 }
 
 // Dense attention (GEMM - softmax - GEMM) against the tiled kernel that matched the
@@ -448,7 +448,7 @@ void StageAttention() {
     namespace g = gufo::hi3d::gpu;
     std::cout << "[attention]\n";
     std::string e;
-    auto ctx = g::Context::Create(&e);
+    auto ctx = gufo::hipops::Context::Create(&e);
     if (!ctx) {
         Expect(false, "context: " + e);
         return;
@@ -469,10 +469,10 @@ void StageAttention() {
         std::vector<float> q(static_cast<std::size_t>(k.tq) * hd), kv(static_cast<std::size_t>(k.tk) * 2 * hd);
         for (float& x : q) x = nd(rng);
         for (float& x : kv) x = nd(rng);
-        g::F32 dq, dkv, o_ref(q.size()), o32(q.size()), o16(q.size());
+        gufo::hipops::F32 dq, dkv, o_ref(q.size()), o32(q.size()), o16(q.size());
         dq.upload(q);
         dkv.upload(kv);
-        g::AttentionArgs a;
+        gufo::hipops::AttentionArgs a;
         a.q = dq.data();
         a.q_stride = hd;
         a.k = dkv.data();
@@ -486,25 +486,25 @@ void StageAttention() {
         a.scale = 1.f / std::sqrt(static_cast<float>(k.d));
         auto timed = [&](auto&& fn) {
             fn();   // warm-up (rocBLAS kernels, scratch)
-            g::synchronize();
+            gufo::hipops::synchronize();
             const auto t0 = std::chrono::steady_clock::now();
             for (int r = 0; r < 3; ++r) fn();
-            g::synchronize();
+            gufo::hipops::synchronize();
             return Seconds(t0) * 1000.0 / 3.0;
         };
         a.out = o_ref.data();
-        const double ms_ref = timed([&] { g::attention(a); });
+        const double ms_ref = timed([&] { gufo::hipops::attention(a); });
         a.out = o32.data();
         a.half = false;
-        const double ms32 = timed([&] { g::attention(*ctx, a); });
+        const double ms32 = timed([&] { gufo::hipops::attention(*ctx, a); });
         a.out = o16.data();
         a.half = true;
         a.fused = false;
-        const double ms16 = timed([&] { g::attention(*ctx, a); });
-        g::F32 ofu(q.size());
+        const double ms16 = timed([&] { gufo::hipops::attention(*ctx, a); });
+        gufo::hipops::F32 ofu(q.size());
         a.out = ofu.data();
         a.fused = true;
-        const double msfu = k.d == 96 ? timed([&] { g::attention(*ctx, a); }) : 0.0;
+        const double msfu = k.d == 96 ? timed([&] { gufo::hipops::attention(*ctx, a); }) : 0.0;
         const auto r = o_ref.download(), f32 = o32.download(), f16 = o16.download(), fu = ofu.download();
         std::cout << "  " << k.name << ": tiled " << ms_ref << " ms, GEMM F32 " << ms32 << " ms, GEMM F16 " << ms16
                   << " ms, fused WMMA F16 " << msfu << " ms\n";
@@ -540,9 +540,9 @@ void StageAttention() {
         }
     }
     ctx.reset();
-    std::cout << "  cached " << (g::cached_bytes() >> 20) << " MiB before trim\n";
-    g::trim_cache();
-    Expect(g::cached_bytes() == 0, "cache trimmed");
+    std::cout << "  cached " << (gufo::hipops::cached_bytes() >> 20) << " MiB before trim\n";
+    gufo::hipops::trim_cache();
+    Expect(gufo::hipops::cached_bytes() == 0, "cache trimmed");
 }
 
 }  // namespace

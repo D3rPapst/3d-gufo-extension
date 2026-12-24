@@ -33,12 +33,12 @@ public:
                 std::string* error) override {
         auto enc = EncoderHip::Create(dir_ / "encoder", error);
         if (!enc) {
-            gpu::trim_cache();
+            hipops::trim_cache();
             return false;
         }
         const bool ok = enc->Encode(rgba, width, height, cond, tokens, error);
         enc.reset();
-        gpu::trim_cache();   // the encoder's blocks back to the driver
+        hipops::trim_cache();   // the encoder's blocks back to the driver
         return ok;
     }
     bool Velocity(int structure, const std::vector<float>& cond, int tokens, const std::vector<float>& x,
@@ -56,7 +56,7 @@ public:
         const int which = structure == 64 ? 512 : 1024;
         if (which == loaded_) return true;
         dit_.reset();
-        gpu::trim_cache();
+        hipops::trim_cache();
         loaded_ = 0;
         const char* sub = which == 512 ? "transformer_512" : "transformer_1024";
         dit_ = DitHip::Create(dir_ / sub / "model.safetensors", error);
@@ -87,7 +87,7 @@ public:
              triposg::ObjektResult* out, std::string* error) override {
         const std::lock_guard<std::mutex> lock(mutex_);
         struct TrimOnExit {
-            ~TrimOnExit() { gpu::trim_cache(); }   // cached temporaries back after every job
+            ~TrimOnExit() { hipops::trim_cache(); }   // cached temporaries back after every job
         } trim_on_exit;
         Mesh coarse;
         if (r.mesh_glb.empty()) {

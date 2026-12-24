@@ -9,8 +9,9 @@ height in millimetres. No Python and no PyTorch at run time.
 > [gufo-studio-windows](https://github.com/D3rPapst/gufo-studio-windows) fork, where it runs
 > behind `gufo serve objekt`.
 
-> **Licence in short.** The code is MIT, except `src/models/hi3d`, which is a port of Hi3D v1.0
-> under the **Hi3D Open License Agreement 1.0** (not MIT), and the ports of Apache-2.0 and
+> **Licence in short.** The code is MIT, except `src/models/hi3d` (with `tools/hi3d` and
+> `tests/models/hi3d`), which is a port of Hi3D v1.0 under the **Hi3D Open License Agreement 1.0**
+> (not MIT) and is used by the `hi3d` provider only, and the ports of Apache-2.0 and
 > BSD-3-Clause code listed in [LICENSE](LICENSE). See [Licence](#licence) for the Hi3D conditions.
 > The Hunyuan3D ports (Hunyuan3D-2.1 shape and paint, Hunyuan3D-2mv) are **not** in this package;
 > they are the separate package `gufo3d_hunyuan`, whose licence does not apply in the European
@@ -200,6 +201,7 @@ cmake --preset windows-release "-DGUFO_EXTENSIONS=gufo3d;gufo3d_hunyuan" "-DGUFO
 | `src/models/hi3d` | Hi3D flow transformer, PTv3 decoder, FlexiCubes, voxelization, refinement ladder (**Hi3D Open License 1.0, not MIT**) |
 | `src/models/direct3d_v3` | Direct3D-V3 DINOv3 ViT-H+, sparse SDF transformer with pixel-attention decoder, patch voxelisation, sparse marching cubes, cascade |
 | `src/models/unirig` | UniRig: GLB reader / writer with armature and skin, skeleton tokenizer, skin network, checks |
+| `src/core/hip`, `src/core/numeric` | general HIP building blocks (device arrays, GEMMs, LayerNorm, attention, allocator) and a PyTorch-compatible random generator, shared by the models; MIT |
 | `src/models/gufo3d` | safetensors reader and the vendored Qwen-Image BF16 HIP runtime (`gufo3d_qi`) |
 | `src/core/mesh` | print step |
 | `tests/` | CPU tests (`ctest -L gufo3d`), PyTorch dump comparisons and GPU checks (built on request) |
@@ -235,7 +237,11 @@ full texts are in `licenses/`.
 
 - **MIT:** everything not named below, including the ports of TripoSG, TRELLIS.2, TRELLIS,
   Direct3D-V3 and UniRig (all MIT upstream) and the vendored xatlas.
-- **`src/models/hi3d` is not MIT.** It is a port of the Hi3D v1.0 inference code and is licensed
+- **`src/models/hi3d` is not MIT** (nor are `tools/hi3d` and `tests/models/hi3d`). It is a port of
+  the Hi3D v1.0 inference code, used by the `hi3d` provider only: no other model includes a file
+  from it, and the building blocks Hi3D shares with Direct3D-V3 and UniRig are the MIT code in
+  `src/core/hip` and `src/core/numeric`. A build of this package still contains the `hi3d`
+  provider. It is licensed
   under the [Hi3D Open License Agreement Version 1.0](licenses/hi3d.txt)
   ([upstream copy](https://github.com/hi3d-official/Hi3Dv1.0/blob/main/LICENSE)). Read the
   agreement; these are the conditions that matter most when you use or pass on the `hi3d` provider:

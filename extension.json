@@ -321,6 +321,11 @@
         "hip"
       ]
     },
+    "gufo3d_hip_ops": {
+      "requires": [
+        "hip"
+      ]
+    },
     "gufo3d_hi3d": {
       "requires": [
         "hip"
@@ -417,6 +422,7 @@
     "licenses/scikit-image.txt",
     "licenses/trellis.txt",
     "licenses/trellis2.txt",
+    "licenses/transformers.txt",
     "licenses/triposg.txt",
     "licenses/unirig.txt",
     "licenses/xatlas.txt",

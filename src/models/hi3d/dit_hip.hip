@@ -17,17 +17,17 @@ namespace {
 
 struct IoDev {
     int channels = 0, out = 0, hidden = 0;
-    gpu::F32 norm1_w, norm1_b;
-    gpu::Linear conv1, conv2, emb, lin, skip;
+    hipops::F32 norm1_w, norm1_b;
+    hipops::Linear conv1, conv2, emb, lin, skip;
     bool has_skip = false;
 };
 
 struct BlockDev {
-    gpu::F32 modulation, norm2_w, norm2_b, q_gamma, k_gamma;
-    gpu::Linear qkv, self_out, cq, ckv, cross_out;
-    gpu::Linear mlp0, mlp2;
-    gpu::F32 kv_cache;      // [cond_tokens, 2W] of the image condition
-    gpu::F32 neg_cross;     // [W] = to_out(v_bias): the branch output under the zero condition
+    hipops::F32 modulation, norm2_w, norm2_b, q_gamma, k_gamma;
+    hipops::Linear qkv, self_out, cq, ckv, cross_out;
+    hipops::Linear mlp0, mlp2;
+    hipops::F32 kv_cache;      // [cond_tokens, 2W] of the image condition
+    hipops::F32 neg_cross;     // [W] = to_out(v_bias): the branch output under the zero condition
 };
 
 void upload_io(IoDev* d, const IoBlockWeights& w, int width) {
@@ -36,20 +36,20 @@ void upload_io(IoDev* d, const IoBlockWeights& w, int width) {
     d->hidden = w.hidden;
     d->norm1_w.upload(w.norm1_w);
     d->norm1_b.upload(w.norm1_b);
-    gpu::make_linear(&d->conv1, w.conv1_wt, w.conv1_b, 27 * w.channels, w.hidden, true);
-    gpu::make_linear(&d->conv2, w.conv2_wt, w.conv2_b, 27 * w.hidden, w.hidden, true);
-    gpu::make_linear(&d->emb, w.emb_wt, w.emb_b, width, 2 * w.hidden, true);
-    gpu::make_linear(&d->lin, w.lin_wt, w.lin_b, w.hidden, w.out_channels, true);
+    hipops::make_linear(&d->conv1, w.conv1_wt, w.conv1_b, 27 * w.channels, w.hidden, true);
+    hipops::make_linear(&d->conv2, w.conv2_wt, w.conv2_b, 27 * w.hidden, w.hidden, true);
+    hipops::make_linear(&d->emb, w.emb_wt, w.emb_b, width, 2 * w.hidden, true);
+    hipops::make_linear(&d->lin, w.lin_wt, w.lin_b, w.hidden, w.out_channels, true);
     d->has_skip = !w.skip_wt.empty();
-    if (d->has_skip) gpu::make_linear(&d->skip, w.skip_wt, w.skip_b, w.channels, w.out_channels, true);
+    if (d->has_skip) hipops::make_linear(&d->skip, w.skip_wt, w.skip_b, w.channels, w.out_channels, true);
 }
 
 }  // namespace
 
 struct DitHip::Impl {
-    std::unique_ptr<gpu::Context> ctx;
+    std::unique_ptr<hipops::Context> ctx;
     DitShape shape;
-    gpu::Linear t0, t2, ada, in_layer, out_layer;
+    hipops::Linear t0, t2, ada, in_layer, out_layer;
     IoDev input[2], output[2];
     std::vector<BlockDev> blocks;
     int cond_tokens = 0;
@@ -58,8 +58,8 @@ struct DitHip::Impl {
     // Per voxel set (one pass): tables on the device.
     std::vector<Coord> coords;
     Downsampled down;
-    gpu::I32 nbr_fine, nbr_coarse, inverse;
-    gpu::F32 inv_count, cos_t, sin_t;
+    hipops::I32 nbr_fine, nbr_coarse, inverse;
+    hipops::F32 inv_count, cos_t, sin_t;
 
     void PrepareCoords(const std::vector<Coord>& c) {
         if (c == coords && nbr_fine.size()) return;
@@ -90,42 +90,42 @@ struct DitHip::Impl {
     }
 
     // SparseResBlock3d on the device: x [n, channels] -> out [n, out].
-    void IoBlock(const IoDev& b, const float* x, int n, const std::int32_t* nbr, const gpu::F32& temb_silu, gpu::F32* out) {
-        gpu::F32 ss(2 * static_cast<std::size_t>(b.hidden)), h(static_cast<std::size_t>(n) * b.channels),
+    void IoBlock(const IoDev& b, const float* x, int n, const std::int32_t* nbr, const hipops::F32& temb_silu, hipops::F32* out) {
+        hipops::F32 ss(2 * static_cast<std::size_t>(b.hidden)), h(static_cast<std::size_t>(n) * b.channels),
             h1(static_cast<std::size_t>(n) * b.hidden), h2(h1.size());
-        gpu::linear(*ctx, temb_silu.data(), 1, b.emb, ss.data());
-        gpu::layer_norm(x, n, b.channels, b.norm1_w.data(), b.norm1_b.data(), DitConfig::block_norm_eps, h.data());
-        gpu::silu(h.data(), h.size());
+        hipops::linear(*ctx, temb_silu.data(), 1, b.emb, ss.data());
+        hipops::layer_norm(x, n, b.channels, b.norm1_w.data(), b.norm1_b.data(), DitConfig::block_norm_eps, h.data());
+        hipops::silu(h.data(), h.size());
         gpu::sparse_conv3(*ctx, h.data(), n, b.channels, nbr, b.conv1, h1.data());
-        gpu::layer_norm(h1.data(), n, b.hidden, nullptr, nullptr, DitConfig::block_norm_eps, h2.data());
-        gpu::modulate(h2.data(), n, b.hidden, ss.data() + b.hidden, ss.data());
-        gpu::silu(h2.data(), h2.size());
+        hipops::layer_norm(h1.data(), n, b.hidden, nullptr, nullptr, DitConfig::block_norm_eps, h2.data());
+        hipops::modulate(h2.data(), n, b.hidden, ss.data() + b.hidden, ss.data());
+        hipops::silu(h2.data(), h2.size());
         gpu::sparse_conv3(*ctx, h2.data(), n, b.hidden, nbr, b.conv2, h1.data());
-        gpu::silu(h1.data(), h1.size());
+        hipops::silu(h1.data(), h1.size());
         out->resize(static_cast<std::size_t>(n) * b.out);
-        if (b.has_skip) gpu::linear(*ctx, x, n, b.skip, out->data());
-        else gpu::copy(out->data(), x, out->size());
-        gpu::linear(*ctx, h1.data(), n, b.lin, out->data(), /*accumulate=*/true);
+        if (b.has_skip) hipops::linear(*ctx, x, n, b.skip, out->data());
+        else hipops::copy(out->data(), x, out->size());
+        hipops::linear(*ctx, h1.data(), n, b.lin, out->data(), /*accumulate=*/true);
     }
 
     void Block(const BlockDev& b, float* hidden, int n, const float* mod, bool negative) {
         const int W = shape.width, H = shape.heads, D = shape.head_dim(), M = shape.mlp;
         const std::size_t NW = static_cast<std::size_t>(n) * W;
-        gpu::F32 bmod(6 * static_cast<std::size_t>(W));
-        gpu::copy(bmod.data(), mod, bmod.size());
-        gpu::add_gated(bmod.data(), b.modulation.data(), bmod.size(), static_cast<int>(bmod.size()), nullptr);
+        hipops::F32 bmod(6 * static_cast<std::size_t>(W));
+        hipops::copy(bmod.data(), mod, bmod.size());
+        hipops::add_gated(bmod.data(), b.modulation.data(), bmod.size(), static_cast<int>(bmod.size()), nullptr);
         const float* shift_msa = bmod.data();
         const float* scale_msa = bmod.data() + W;
         const float* gate_msa = bmod.data() + 2 * W;
         const float* shift_mlp = bmod.data() + 3 * W;
         const float* scale_mlp = bmod.data() + 4 * W;
         const float* gate_mlp = bmod.data() + 5 * W;
-        gpu::F32 normed(NW), qkv(NW * 3), attn(NW), proj(NW);
-        gpu::layer_norm(hidden, n, W, nullptr, nullptr, DitConfig::block_norm_eps, normed.data());
-        gpu::modulate(normed.data(), n, W, shift_msa, scale_msa);
-        gpu::linear(*ctx, normed.data(), n, b.qkv, qkv.data());
+        hipops::F32 normed(NW), qkv(NW * 3), attn(NW), proj(NW);
+        hipops::layer_norm(hidden, n, W, nullptr, nullptr, DitConfig::block_norm_eps, normed.data());
+        hipops::modulate(normed.data(), n, W, shift_msa, scale_msa);
+        hipops::linear(*ctx, normed.data(), n, b.qkv, qkv.data());
         gpu::rope_rms(qkv.data(), n, W, H, cos_t.data(), sin_t.data(), b.q_gamma.data(), b.k_gamma.data());
-        gpu::AttentionArgs a;
+        hipops::AttentionArgs a;
         a.q = qkv.data();
         a.q_stride = 3 * W;
         a.k = qkv.data() + W;
@@ -139,15 +139,15 @@ struct DitHip::Impl {
         a.d = D;
         a.scale = 1.f / std::sqrt(static_cast<float>(D));
         a.half = true;   // F16 operands like the probe's flash-attn / SDPA
-        gpu::attention(*ctx, a);
-        gpu::linear(*ctx, attn.data(), n, b.self_out, proj.data());
-        gpu::add_gated(hidden, proj.data(), NW, W, gate_msa);
+        hipops::attention(*ctx, a);
+        hipops::linear(*ctx, attn.data(), n, b.self_out, proj.data());
+        hipops::add_gated(hidden, proj.data(), NW, W, gate_msa);
         if (negative) {
-            gpu::add_vector(hidden, b.neg_cross.data(), NW, W);
+            hipops::add_vector(hidden, b.neg_cross.data(), NW, W);
         } else {
-            gpu::layer_norm(hidden, n, W, b.norm2_w.data(), b.norm2_b.data(), DitConfig::block_norm_eps, normed.data());
-            gpu::linear(*ctx, normed.data(), n, b.cq, attn.data());
-            gpu::AttentionArgs c = a;
+            hipops::layer_norm(hidden, n, W, b.norm2_w.data(), b.norm2_b.data(), DitConfig::block_norm_eps, normed.data());
+            hipops::linear(*ctx, normed.data(), n, b.cq, attn.data());
+            hipops::AttentionArgs c = a;
             c.q = attn.data();
             c.q_stride = W;
             c.k = b.kv_cache.data();
@@ -155,17 +155,17 @@ struct DitHip::Impl {
             c.kv_stride = 2 * W;
             c.out = proj.data();
             c.tk = cond_tokens;
-            gpu::attention(*ctx, c);
-            gpu::linear(*ctx, proj.data(), n, b.cross_out, attn.data());
-            gpu::add_gated(hidden, attn.data(), NW, W, nullptr);
+            hipops::attention(*ctx, c);
+            hipops::linear(*ctx, proj.data(), n, b.cross_out, attn.data());
+            hipops::add_gated(hidden, attn.data(), NW, W, nullptr);
         }
-        gpu::layer_norm(hidden, n, W, nullptr, nullptr, DitConfig::block_norm_eps, normed.data());
-        gpu::modulate(normed.data(), n, W, shift_mlp, scale_mlp);
-        gpu::F32 mlp(static_cast<std::size_t>(n) * M);
-        gpu::linear(*ctx, normed.data(), n, b.mlp0, mlp.data());
-        gpu::gelu_tanh(mlp.data(), mlp.size());
-        gpu::linear(*ctx, mlp.data(), n, b.mlp2, proj.data());
-        gpu::add_gated(hidden, proj.data(), NW, W, gate_mlp);
+        hipops::layer_norm(hidden, n, W, nullptr, nullptr, DitConfig::block_norm_eps, normed.data());
+        hipops::modulate(normed.data(), n, W, shift_mlp, scale_mlp);
+        hipops::F32 mlp(static_cast<std::size_t>(n) * M);
+        hipops::linear(*ctx, normed.data(), n, b.mlp0, mlp.data());
+        hipops::gelu_tanh(mlp.data(), mlp.size());
+        hipops::linear(*ctx, mlp.data(), n, b.mlp2, proj.data());
+        hipops::add_gated(hidden, proj.data(), NW, W, gate_mlp);
     }
 };
 
@@ -180,16 +180,16 @@ std::unique_ptr<DitHip> DitHip::Create(const std::filesystem::path& file, std::s
         if (!DitWeights::FromFile(file, &w, error)) return nullptr;
         auto impl = std::make_unique<Impl>();
         Impl& m = *impl;
-        m.ctx = gpu::Context::Create(error);
+        m.ctx = hipops::Context::Create(error);
         if (!m.ctx) return nullptr;
         m.shape = w.shape;
         const DitShape& s = w.shape;
         const DitStemWeights& st = w.stem;
-        gpu::make_linear(&m.t0, st.t0_wt, st.t0_b, s.time_freq, s.width, false);
-        gpu::make_linear(&m.t2, st.t2_wt, st.t2_b, s.width, s.width, false);
-        gpu::make_linear(&m.ada, st.ada_wt, st.ada_b, s.width, 6 * s.width, false);
-        gpu::make_linear(&m.in_layer, st.in_wt, st.in_b, s.latent, s.io, false);
-        gpu::make_linear(&m.out_layer, st.out_wt, st.out_b, s.io, s.latent, false);
+        hipops::make_linear(&m.t0, st.t0_wt, st.t0_b, s.time_freq, s.width, false);
+        hipops::make_linear(&m.t2, st.t2_wt, st.t2_b, s.width, s.width, false);
+        hipops::make_linear(&m.ada, st.ada_wt, st.ada_b, s.width, 6 * s.width, false);
+        hipops::make_linear(&m.in_layer, st.in_wt, st.in_b, s.latent, s.io, false);
+        hipops::make_linear(&m.out_layer, st.out_wt, st.out_b, s.io, s.latent, false);
         for (int i = 0; i < 2; ++i) {
             upload_io(&m.input[i], st.input[i], s.width);
             upload_io(&m.output[i], st.output[i], s.width);
@@ -205,22 +205,22 @@ std::unique_ptr<DitHip> DitHip::Create(const std::filesystem::path& file, std::s
             d.norm2_b.upload(b.norm2_b);
             d.q_gamma.upload(b.q_gamma);
             d.k_gamma.upload(b.k_gamma);
-            gpu::make_linear(&d.qkv, b.qkv_wt, b.qkv_b, W, 3 * W, true);
-            gpu::make_linear(&d.self_out, b.self_out_wt, b.self_out_b, W, W, true);
-            gpu::make_linear(&d.cq, b.cq_wt, b.cq_b, W, W, true);
-            gpu::make_linear(&d.ckv, b.ckv_wt, b.ckv_b, s.cond_dim, 2 * W, true);
-            gpu::make_linear(&d.cross_out, b.cross_out_wt, b.cross_out_b, W, W, true);
-            gpu::make_linear(&d.mlp0, b.mlp0_wt, b.mlp0_b, W, s.mlp, true);
-            gpu::make_linear(&d.mlp2, b.mlp2_wt, b.mlp2_b, s.mlp, W, true);
+            hipops::make_linear(&d.qkv, b.qkv_wt, b.qkv_b, W, 3 * W, true);
+            hipops::make_linear(&d.self_out, b.self_out_wt, b.self_out_b, W, W, true);
+            hipops::make_linear(&d.cq, b.cq_wt, b.cq_b, W, W, true);
+            hipops::make_linear(&d.ckv, b.ckv_wt, b.ckv_b, s.cond_dim, 2 * W, true);
+            hipops::make_linear(&d.cross_out, b.cross_out_wt, b.cross_out_b, W, W, true);
+            hipops::make_linear(&d.mlp0, b.mlp0_wt, b.mlp0_b, W, s.mlp, true);
+            hipops::make_linear(&d.mlp2, b.mlp2_wt, b.mlp2_b, s.mlp, W, true);
             // Zero condition: K = k_bias, V = v_bias for every key -> output v_bias.
-            gpu::F32 vb, out(static_cast<std::size_t>(W));
+            hipops::F32 vb, out(static_cast<std::size_t>(W));
             vb.upload(b.ckv_b.data() + W, static_cast<std::size_t>(W));
-            gpu::linear(*m.ctx, vb.data(), 1, d.cross_out, out.data());
+            hipops::linear(*m.ctx, vb.data(), 1, d.cross_out, out.data());
             d.neg_cross = std::move(out);
             m.bytes += d.qkv.bytes() + d.self_out.bytes() + d.cq.bytes() + d.ckv.bytes() + d.cross_out.bytes() +
                        d.mlp0.bytes() + d.mlp2.bytes();
         }
-        gpu::synchronize();
+        hipops::synchronize();
         return std::unique_ptr<DitHip>(new DitHip(std::move(impl)));
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -231,14 +231,14 @@ std::unique_ptr<DitHip> DitHip::Create(const std::filesystem::path& file, std::s
 bool DitHip::SetCondition(const float* cond, int tokens, std::string* error) {
     try {
         Impl& m = *impl_;
-        gpu::F32 c;
+        hipops::F32 c;
         c.upload(cond, static_cast<std::size_t>(tokens) * m.shape.cond_dim);
         for (BlockDev& b : m.blocks) {
             b.kv_cache.resize(static_cast<std::size_t>(tokens) * 2 * m.shape.width);
-            gpu::linear(*m.ctx, c.data(), tokens, b.ckv, b.kv_cache.data());
+            hipops::linear(*m.ctx, c.data(), tokens, b.ckv, b.kv_cache.data());
         }
         m.cond_tokens = tokens;
-        gpu::synchronize();
+        hipops::synchronize();
         return true;
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -257,28 +257,28 @@ bool DitHip::Forward(const float* x, const std::vector<Coord>& coords, float t, 
         }
         const int n = static_cast<int>(coords.size()), W = s.width;
         {
-            gpu::ProfileScope prof("host: voxel tables + RoPE (new coordinates only)");
+            hipops::ProfileScope prof("host: voxel tables + RoPE (new coordinates only)");
             m.PrepareCoords(coords);
         }
         const int nc = static_cast<int>(m.down.coords.size());
         // Time embedding, its SiLU (IO blocks) and the shared modulation.
-        gpu::F32 sinus, temb(static_cast<std::size_t>(W)), h(static_cast<std::size_t>(W)), mod(6 * static_cast<std::size_t>(W));
+        hipops::F32 sinus, temb(static_cast<std::size_t>(W)), h(static_cast<std::size_t>(W)), mod(6 * static_cast<std::size_t>(W));
         sinus.upload(trellis2::timestep_embedding(t, s.time_freq));
-        gpu::linear(*m.ctx, sinus.data(), 1, m.t0, h.data());
-        gpu::silu(h.data(), h.size());
-        gpu::linear(*m.ctx, h.data(), 1, m.t2, temb.data());
-        gpu::copy(h.data(), temb.data(), h.size());
-        gpu::silu(h.data(), h.size());        // h = SiLU(t_emb)
-        gpu::linear(*m.ctx, h.data(), 1, m.ada, mod.data());
+        hipops::linear(*m.ctx, sinus.data(), 1, m.t0, h.data());
+        hipops::silu(h.data(), h.size());
+        hipops::linear(*m.ctx, h.data(), 1, m.t2, temb.data());
+        hipops::copy(h.data(), temb.data(), h.size());
+        hipops::silu(h.data(), h.size());        // h = SiLU(t_emb)
+        hipops::linear(*m.ctx, h.data(), 1, m.ada, mod.data());
         // Input path.
-        gpu::F32 xd, a(static_cast<std::size_t>(n) * s.io), skip0, coarse(static_cast<std::size_t>(nc) * s.io), skip1;
+        hipops::F32 xd, a(static_cast<std::size_t>(n) * s.io), skip0, coarse(static_cast<std::size_t>(nc) * s.io), skip1;
         xd.upload(x, static_cast<std::size_t>(n) * s.latent);
-        gpu::linear(*m.ctx, xd.data(), n, m.in_layer, a.data());
+        hipops::linear(*m.ctx, xd.data(), n, m.in_layer, a.data());
         m.IoBlock(m.input[0], a.data(), n, m.nbr_fine.data(), h, &skip0);
         gpu::scatter_mean(skip0.data(), s.io, m.inverse.data(), n, m.inv_count.data(), nc, coarse.data());
         m.IoBlock(m.input[1], coarse.data(), nc, m.nbr_coarse.data(), h, &skip1);
-        gpu::F32 hidden(skip1.size());
-        gpu::copy(hidden.data(), skip1.data(), hidden.size());
+        hipops::F32 hidden(skip1.size());
+        hipops::copy(hidden.data(), skip1.data(), hidden.size());
         if (trace) {
             trace->coarse_coords = m.down.coords;
             trace->block0_in = hidden.download();
@@ -294,20 +294,20 @@ bool DitHip::Forward(const float* x, const std::vector<Coord>& coords, float t, 
             return true;
         }
         // Out path.
-        gpu::F32 cat(static_cast<std::size_t>(nc) * 2 * W), up(static_cast<std::size_t>(n) * 2 * W), o0, o1;
-        gpu::copy_columns(cat.data(), 2 * W, 0, hidden.data(), W, nc);
-        gpu::copy_columns(cat.data(), 2 * W, W, skip1.data(), W, nc);
+        hipops::F32 cat(static_cast<std::size_t>(nc) * 2 * W), up(static_cast<std::size_t>(n) * 2 * W), o0, o1;
+        hipops::copy_columns(cat.data(), 2 * W, 0, hidden.data(), W, nc);
+        hipops::copy_columns(cat.data(), 2 * W, W, skip1.data(), W, nc);
         gpu::gather_rows(cat.data(), 2 * W, m.inverse.data(), n, up.data());
         cat.reset();
         m.IoBlock(m.output[0], up.data(), n, m.nbr_fine.data(), h, &o0);
         up.reset();
-        gpu::F32 cat2(static_cast<std::size_t>(n) * 2 * s.io);
-        gpu::copy_columns(cat2.data(), 2 * s.io, 0, o0.data(), s.io, n);
-        gpu::copy_columns(cat2.data(), 2 * s.io, s.io, skip0.data(), s.io, n);
+        hipops::F32 cat2(static_cast<std::size_t>(n) * 2 * s.io);
+        hipops::copy_columns(cat2.data(), 2 * s.io, 0, o0.data(), s.io, n);
+        hipops::copy_columns(cat2.data(), 2 * s.io, s.io, skip0.data(), s.io, n);
         m.IoBlock(m.output[1], cat2.data(), n, m.nbr_fine.data(), h, &o1);
-        gpu::layer_norm(o1.data(), n, s.io, nullptr, nullptr, DitConfig::final_norm_eps, o1.data());
-        gpu::F32 out(static_cast<std::size_t>(n) * s.latent);
-        gpu::linear(*m.ctx, o1.data(), n, m.out_layer, out.data());
+        hipops::layer_norm(o1.data(), n, s.io, nullptr, nullptr, DitConfig::final_norm_eps, o1.data());
+        hipops::F32 out(static_cast<std::size_t>(n) * s.latent);
+        hipops::linear(*m.ctx, o1.data(), n, m.out_layer, out.data());
         *v = out.download();
         return true;
     } catch (const std::exception& e) {

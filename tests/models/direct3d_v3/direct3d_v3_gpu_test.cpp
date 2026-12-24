@@ -33,7 +33,7 @@
 #include "src/models/direct3d_v3/pipeline.hpp"
 #include "src/models/direct3d_v3/preprocess.hpp"
 #include "src/models/direct3d_v3/runner.hpp"
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/trellis2/glb_writer.hpp"
 #include "src/models/trellis2/mesh_post.hpp"
 #include "src/models/trellis2/npy.hpp"
@@ -131,7 +131,7 @@ public:
     }
     bool PrepareStage(const d::StageConfig& s, std::string* e) override {
         dit_.reset();
-        gufo::hi3d::gpu::trim_cache();
+        gufo::hipops::trim_cache();
         dit_ = d::DitHip::Create(dir_ / ("shape_transformers_" + std::to_string(s.resolution)) / "model.safetensors", s, e);
         return dit_ != nullptr;
     }
@@ -309,9 +309,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (stages.count("dino")) StageDino(weights, dump);
-    gufo::hi3d::gpu::trim_cache();
+    gufo::hipops::trim_cache();
     if (stages.count("forward")) StageForward(weights, dump);
-    gufo::hi3d::gpu::trim_cache();
+    gufo::hipops::trim_cache();
     if (stages.count("run")) StageRun(weights);
     if (failures == 0) std::cout << "direct3d_v3_gpu_test: all passed\n";
     return failures == 0 ? 0 : 1;

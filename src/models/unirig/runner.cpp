@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <mutex>
 
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/unirig/pipeline.hpp"
 
 namespace gufo::unirig {
@@ -75,7 +75,7 @@ public:
         };
         RigResult g;
         const bool ok = rig_glb(*skel_, *skin_, r.mesh_glb, o, &g, error);
-        hi3d::gpu::trim_cache();
+        hipops::trim_cache();
         if (!ok) return false;
         // Pipeline notes (rigid head, skipped primitives) go to the worker log and the telemetry.
         if (!mode_note.empty() && o.rigid_head) g.warnings.push_back(mode_note);

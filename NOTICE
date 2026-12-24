@@ -28,7 +28,11 @@ Models and their code
   TRELLIS.2 itself calls. licenses/transformers.txt
 - Hi3D v1.0 (hi3d-official/Hi3Dv1.0, formerly SPARC3D), Hi3D Open License
   Agreement Version 1.0. licenses/hi3d.txt. "Powered by Hi3D 1.0".
-  src/models/hi3d/ is NOT under the MIT License (see LICENSE).
+  src/models/hi3d/, tools/hi3d/ and tests/models/hi3d/ are NOT under the MIT
+  License (see LICENSE). No other model of this package and no extension
+  building on it includes a file from these directories; the general HIP
+  building blocks (src/core/hip) and the random generator (src/core/numeric)
+  that Hi3D shares with other models are MIT code of this project.
   Notice required by section 8.2:
   Hi3D is licensed under the Hi3D Open License Agreement Version 1.0. Copyright
   © 2026 OCEANO HK HOLDING LIMITED. All rights not expressly granted are

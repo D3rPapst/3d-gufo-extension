@@ -29,7 +29,7 @@
 #include <psapi.h>
 #endif
 
-#include "src/models/hi3d/hip_ops.hpp"
+#include "src/core/hip/ops.hpp"
 #include "src/models/unirig/net.hpp"
 #include "src/models/unirig/pipeline.hpp"
 #include "src/models/unirig/prep.hpp"
@@ -230,7 +230,7 @@ int Parity(const fs::path& wdir, const fs::path& ref) {
                       << Seconds(t0) << " s\n";
         }
     }
-    gufo::hi3d::gpu::trim_cache();
+    gufo::hipops::trim_cache();
     // ---- voxel skin (CPU) on the reference mesh / joints
     const auto mv = V3(Npy(ref / "mesh_vertices.npy"));
     const auto mf_d = Npy(ref / "mesh_faces.npy");

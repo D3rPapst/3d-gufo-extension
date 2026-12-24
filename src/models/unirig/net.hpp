@@ -1,4 +1,4 @@
-// UniRig networks on HIP (gfx1151), FP32 throughout, on Hi3D's HIP building blocks (rocBLAS linear,
+// UniRig networks on HIP (gfx1151), FP32 throughout, on the general HIP building blocks of src/core/hip (rocBLAS linear,
 // layer norm, attention) plus own kernels (QK norm, sparse gather of k^3 taps, skin head):
 //   * Michelangelo point encoder (skeleton condition and skin global latents),
 //   * the OPT-350m token decoder with a KV cache shared by the beams (token tree + index lists),
