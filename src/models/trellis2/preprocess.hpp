@@ -27,10 +27,13 @@ struct Preprocessed {
 };
 
 // PIL-exact LANCZOS resize of packed 8-bit pixels with `channels` channels (RGB or RGBA).
+// Empty when the source is null or a size or the channel count is not positive.
 std::vector<std::uint8_t> resize_pil_lanczos(const std::uint8_t* pixels, int channels, int width, int height,
                                              int out_width, int out_height);
 
-// rgba: packed RGBA8. Returns false (with *error) when the alpha channel is unusable.
+// rgba: packed RGBA8, width * height * 4 bytes. Returns false (with *error) when the alpha channel
+// is unusable, and when an image above 1024 pixels is so thin that its downscaled size has zero
+// rows or columns (the reference fails there as well: PIL does not resize to an empty size).
 bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, int image, Preprocessed* out, std::string* error);
 
 }  // namespace gufo::trellis2

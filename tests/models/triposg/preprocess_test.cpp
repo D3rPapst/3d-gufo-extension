@@ -191,7 +191,84 @@ void ImageSizeTest() {
 
 }  // namespace
 
+// Degenerate request images: bands that are very thin in either direction, the smallest box,
+// boxes that are very long in one direction, the resize with an empty source or target.
+void DegenerateTest() {
+    // Transparent image with the rectangle [x0, x1) x [y0, y1) opaque.
+    auto image = [](int w, int h, int x0, int y0, int x1, int y1) {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 0);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                std::uint8_t* p = px.data() + (static_cast<std::size_t>(y) * w + x) * 4;
+                p[0] = 200; p[1] = 10; p[2] = 10; p[3] = 255;
+            }
+        return px;
+    };
+    auto complete = [](const tp::Preprocessed& pre) {
+        if (pre.pixels.size() != 3u * 224 * 224 || pre.square_width <= 0 || pre.square_height <= 0) return false;
+        if (pre.square.size() != static_cast<std::size_t>(pre.square_width) * pre.square_height * 3) return false;
+        for (float v : pre.pixels)
+            if (!std::isfinite(v)) return false;
+        return true;
+    };
+    tp::Preprocessed pre;
+    std::string error;
+    // Bands of 1 .. 3 pixels over the full side of 100 x 100, flat and upright (one row is 1 % of
+    // the image, which the alpha rule needs as opaque pixels).
+    for (int n = 1; n <= 3; ++n)
+        for (int upright = 0; upright < 2; ++upright) {
+            const auto img = upright ? image(100, 100, 40, 0, 40 + n, 100) : image(100, 100, 0, 40, 100, 40 + n);
+            error.clear();
+            const bool ok = tp::preprocess_rgba(img.data(), 100, 100, &pre, &error);
+            Expect(ok && complete(pre) && pre.bbox[2] == (upright ? n : 100) && pre.bbox[3] == (upright ? 100 : n),
+                   std::string(upright ? "upright" : "flat") + " band of " + std::to_string(n) + " pixels: " + error);
+        }
+    // One visible pixel in 8 x 8 (1.6 % opaque): box 1 x 1, square 1 x 1, enlarged.
+    const auto one = image(8, 8, 3, 3, 4, 4);
+    error.clear();
+    const bool one_ok = tp::preprocess_rgba(one.data(), 8, 8, &pre, &error);
+    Expect(one_ok && complete(pre) && pre.square_width == 1 && pre.square_height == 1, "one visible pixel: " + error);
+    // Nothing visible, everything visible: both fail the alpha rule.
+    const std::vector<std::uint8_t> none(32 * 32 * 4, 0);
+    Expect(!tp::preprocess_rgba(none.data(), 32, 32, &pre, &error) && !error.empty(), "empty alpha plane rejected");
+    Expect(!tp::preprocess_rgba(Rgba(32, 32, 9, 9, 9, 255).data(), 32, 32, &pre, &error), "full alpha plane rejected");
+    // A box of 20000 x 20 needs a square of 24000 x 24000 pixels (1.7 GB): rejected before it is allocated.
+    const auto wide = image(20000, 40, 0, 0, 20000, 20);
+    error.clear();
+    const bool wide_ok = tp::preprocess_rgba(wide.data(), 20000, 40, &pre, &error);
+    Expect(!wide_ok && error.find("too large") != std::string::npos, "20000 x 20 box rejected: " + error);
+    const auto tall = image(40, 20000, 0, 0, 20, 20000);
+    Expect(!tp::preprocess_rgba(tall.data(), 40, 20000, &pre, &error) && error.find("too large") != std::string::npos,
+           "20 x 20000 box rejected");
+    // Long, below the limit.
+    const auto longer = image(4000, 40, 0, 0, 4000, 20);
+    error.clear();
+    const bool longer_ok = tp::preprocess_rgba(longer.data(), 4000, 40, &pre, &error);
+    Expect(longer_ok && complete(pre) && pre.square_width == 4800, "4000 x 20 box accepted: " + error);
+    // Missing arguments and broken options.
+    tp::PreprocessOptions bad;
+    bad.resize_shortest = 0;
+    Expect(!tp::preprocess_rgba(nullptr, 8, 8, &pre, &error) && !tp::preprocess_rgba(one.data(), 0, 8, &pre, &error) &&
+               !tp::preprocess_rgba(one.data(), 8, -1, &pre, &error) && !tp::preprocess_rgba(one.data(), 8, 8, nullptr, &error) &&
+               !tp::preprocess_rgba(one.data(), 8, 8, &pre, &error, bad),
+           "null image, null result, non-positive sizes and options rejected");
+    // The resize itself.
+    const std::vector<std::uint8_t> rgb(50 * 2 * 3, 90);
+    Expect(tp::resize_rgb_pil_bicubic(rgb.data(), 50, 2, 40, 0).empty() && tp::resize_rgb_pil_bicubic(rgb.data(), 50, 2, 0, 40).empty() &&
+               tp::resize_rgb_pil_bicubic(rgb.data(), 50, 2, -1, 4).empty() && tp::resize_rgb_pil_bicubic(rgb.data(), 0, 2, 4, 4).empty() &&
+               tp::resize_rgb_pil_bicubic(rgb.data(), 50, 0, 4, 4).empty() && tp::resize_rgb_pil_bicubic(nullptr, 50, 2, 4, 4).empty(),
+           "bicubic resize with an empty source or target is empty");
+    bool same = true;
+    for (const auto& r : {tp::resize_rgb_pil_bicubic(rgb.data(), 50, 2, 40, 1), tp::resize_rgb_pil_bicubic(rgb.data(), 2, 50, 1, 40),
+                          tp::resize_rgb_pil_bicubic(rgb.data(), 1, 1, 7, 9), tp::resize_rgb_pil_bicubic(rgb.data(), 50, 2, 1, 1)}) {
+        same = same && !r.empty();
+        for (std::uint8_t v : r) same = same && v == 90;
+    }
+    Expect(same, "bicubic resize to one row / one column keeps a constant image");
+}
+
 int main() {
+    DegenerateTest();
     AlphaRuleTest();
     BoundingBoxAndPaddingTest();
     ResizeTest();

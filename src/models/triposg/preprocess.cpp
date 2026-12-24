@@ -67,6 +67,7 @@ std::uint8_t clip8(std::int64_t value) {
 
 std::vector<std::uint8_t> resize_rgb_pil_bicubic(const std::uint8_t* rgb, int width, int height,
                                                  int out_width, int out_height) {
+    if (rgb == nullptr || width <= 0 || height <= 0 || out_width <= 0 || out_height <= 0) return {};
     const Coefficients cx = make_coefficients(width, out_width);
     const Coefficients cy = make_coefficients(height, out_height);
     std::vector<std::uint8_t> horizontal(static_cast<std::size_t>(height) * static_cast<std::size_t>(out_width) * 3);
@@ -113,8 +114,12 @@ bool alpha_is_valid(const std::uint8_t* rgba, int width, int height, float min_r
 
 bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocessed* out,
                      std::string* error, const PreprocessOptions& options) {
-    if (width <= 0 || height <= 0) {
+    if (rgba == nullptr || out == nullptr || width <= 0 || height <= 0) {
         if (error) *error = "empty image";
+        return false;
+    }
+    if (options.resize_shortest <= 0 || options.crop <= 0 || !(options.padding_ratio >= 0.f) || options.padding_ratio > 4.f) {
+        if (error) *error = "invalid preprocessing options";
         return false;
     }
     if (!alpha_is_valid(rgba, width, height)) {
@@ -146,7 +151,15 @@ bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocess
         pad_top = static_cast<int>(static_cast<float>(h) * options.padding_ratio);
         pad_left = static_cast<int>(static_cast<float>(pad_top) + static_cast<float>(h - w) / 2.f);
     }
-    const int sw = w + 2 * pad_left, sh = h + 2 * pad_top;
+    // 64 bit: the padding of a very long box must not wrap the int sizes.
+    const long long sw64 = static_cast<long long>(w) + 2LL * pad_left, sh64 = static_cast<long long>(h) + 2LL * pad_top;
+    if (pad_left < 0 || pad_top < 0 || std::max(sw64, sh64) > kMaxSquareSide) {
+        if (error)
+            *error = "input image is too large (the visible area of " + std::to_string(w) + " x " + std::to_string(h) +
+                     " pixels needs a padded square of at most " + std::to_string(kMaxSquareSide) + " pixels a side)";
+        return false;
+    }
+    const int sw = static_cast<int>(sw64), sh = static_cast<int>(sh64);
     out->square_width = sw;
     out->square_height = sh;
     out->square.assign(static_cast<std::size_t>(sw) * static_cast<std::size_t>(sh) * 3, 255);
@@ -175,7 +188,7 @@ bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocess
     const int rh = sw <= sh ? new_long : new_short;
     const std::vector<std::uint8_t> resized = resize_rgb_pil_bicubic(out->square.data(), sw, sh, rw, rh);
     const int crop = options.crop;
-    if (rw < crop || rh < crop) {
+    if (rw < crop || rh < crop || resized.size() != static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh) * 3) {
         if (error) *error = "resized image smaller than the crop";
         return false;
     }

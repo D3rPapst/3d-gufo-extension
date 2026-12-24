@@ -9,12 +9,14 @@
 #include <cmath>
 #include <iostream>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "src/models/hi3d/decoder.hpp"
 #include "src/models/hi3d/dit.hpp"
+#include "src/models/hi3d/encoder.hpp"
 #include "src/models/hi3d/mesh_extract.hpp"
 #include "src/models/hi3d/ops_cpu.hpp"
 #include "src/models/hi3d/progress.hpp"
@@ -396,7 +398,70 @@ void TestProgressPlan() {
 }
 
 }  // namespace
+// prepare_image with degenerate request images: thin subjects in both directions, one pixel, empty
+// and full alpha planes, subjects that are very long in one direction, a missing image.
+void TestPrepareImageDegenerate() {
+    auto image = [](int w, int h, int x0, int y0, int x1, int y1) {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 0);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                std::uint8_t* p = px.data() + (static_cast<std::size_t>(y) * w + x) * 4;
+                p[0] = 200; p[1] = 10; p[2] = 20; p[3] = 255;
+            }
+        return px;
+    };
+    auto run = [](const std::vector<std::uint8_t>& img, int w, int hh, int* side, std::string* what) {
+        try {
+            const auto out = h::prepare_image(img.empty() ? nullptr : img.data(), w, hh, side);
+            return out.size() == static_cast<std::size_t>(*side) * static_cast<std::size_t>(*side) * 3 && *side > 0;
+        } catch (const std::exception& e) {
+            *what = e.what();
+            return false;
+        }
+    };
+    struct Case { int w, h, x0, y0, x1, y1, side; };
+    // side = int(max(box) * 1.2); without any alpha the whole image counts
+    for (const Case& c : {Case{1000, 1000, 0, 500, 1000, 502, 1200}, Case{1000, 1000, 500, 0, 502, 1000, 1200},
+                          Case{1000, 1000, 0, 500, 1000, 501, 1200}, Case{1000, 1000, 500, 0, 501, 1000, 1200},
+                          Case{64, 64, 30, 30, 31, 31, 1}, Case{64, 48, 0, 0, 0, 0, 76}, Case{64, 48, 0, 0, 64, 48, 76},
+                          Case{1, 1, 0, 0, 1, 1, 1}}) {
+        int side = 0;
+        std::string what;
+        const bool ok = run(image(c.w, c.h, c.x0, c.y0, c.x1, c.y1), c.w, c.h, &side, &what);
+        Expect(ok && side == c.side, "prepare_image " + std::to_string(c.w) + " x " + std::to_string(c.h) + ", visible " +
+                                         std::to_string(c.x1 - c.x0) + " x " + std::to_string(c.y1 - c.y0) + " -> side " +
+                                         std::to_string(side) + " " + what);
+    }
+    // The network inputs of the smallest square.
+    {
+        int side = 0;
+        const auto sq = h::prepare_image(image(1, 1, 0, 0, 1, 1).data(), 1, 1, &side);
+        const auto dp = h::dino_pixels(sq, side), cp = h::clip_pixels(sq, side);
+        bool finite = !dp.empty() && !cp.empty();
+        for (float v : dp) finite = finite && std::isfinite(v);
+        for (float v : cp) finite = finite && std::isfinite(v);
+        Expect(finite, "network inputs of a 1 x 1 square are finite");
+    }
+    // A subject of 20000 x 4 would be cut out as 20000 x 20000 and padded to 24000 x 24000 pixels.
+    int side = 0;
+    std::string what;
+    Expect(!run(image(20000, 4, 0, 0, 20000, 4), 20000, 4, &side, &what) && what.find("too large") != std::string::npos,
+           "20000 x 4 rejected: " + what);
+    what.clear();
+    Expect(!run(image(4, 20000, 0, 0, 4, 20000), 4, 20000, &side, &what) && what.find("too large") != std::string::npos,
+           "4 x 20000 rejected");
+    what.clear();
+    Expect(!run(image(20000, 4, 0, 0, 0, 0), 20000, 4, &side, &what) && what.find("too large") != std::string::npos,
+           "20000 x 4 without alpha rejected");
+    what.clear();
+    Expect(!run({}, 4, 4, &side, &what) && !what.empty(), "null image rejected");
+    what.clear();
+    Expect(!run(image(4, 4, 0, 0, 4, 4), 0, 4, &side, &what) && !run(image(4, 4, 0, 0, 4, 4), 4, -1, &side, &what),
+           "non-positive sizes rejected");
+}
+
 int main() {
+    TestPrepareImageDegenerate();
     TestGemmConv();
     TestDownsample();
     TestSerialization();

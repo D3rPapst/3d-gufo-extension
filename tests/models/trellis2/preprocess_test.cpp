@@ -19,9 +19,85 @@ void Expect(bool c, const std::string& what) {
         ++failures;
     }
 }
+// Degenerate request images: very thin in either direction (above 1024 pixels the downscaled
+// size has zero rows or columns), thin but valid, one pixel, empty and full alpha planes, and the
+// resize with an empty source or target.
+void DegenerateTest() {
+    // Opaque image with the first row and column transparent (so it has an alpha channel).
+    auto image = [](int w, int h) {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 255);
+        for (int x = 0; x < w; ++x) px[static_cast<std::size_t>(x) * 4 + 3] = 0;
+        for (int y = 0; y < h; ++y) px[static_cast<std::size_t>(y) * w * 4 + 3] = 0;
+        return px;
+    };
+    auto complete = [](const tr::Preprocessed& pre, int size) {
+        if (pre.image != size || pre.pixels.size() != 3u * static_cast<std::size_t>(size) * size) return false;
+        if (pre.square_size <= 0 || pre.square.size() < static_cast<std::size_t>(pre.square_size) * pre.square_size * 3) return false;
+        for (float v : pre.pixels)
+            if (!std::isfinite(v)) return false;
+        return true;
+    };
+    tr::Preprocessed pre;
+    std::string error;
+    // 5000 x 2: 1024 / 5000 * 2 = 0.41 -> 1024 x 0.
+    const auto wide = image(5000, 2);
+    const bool wide_ok = tr::preprocess_rgba(wide.data(), 5000, 2, 32, &pre, &error);
+    Expect(!wide_ok && error.find("too thin") != std::string::npos && error.find("1024 x 0") != std::string::npos,
+           "5000 x 2 rejected: " + error);
+    const auto tall = image(2, 5000);
+    error.clear();
+    const bool tall_ok = tr::preprocess_rgba(tall.data(), 2, 5000, 32, &pre, &error);
+    Expect(!tall_ok && error.find("too thin") != std::string::npos && error.find("0 x 1024") != std::string::npos,
+           "2 x 5000 rejected: " + error);
+    // Thin, but with rows and columns left after the downscale: accepted with complete buffers, or
+    // rejected with a message (the box of alpha > 204 can be a single row after the downscale).
+    for (int n = 5; n <= 40; n += 5)
+        for (int upright = 0; upright < 2; ++upright) {
+            const int w = upright ? n : 3000, h = upright ? 3000 : n;
+            const auto img = image(w, h);
+            error.clear();
+            const bool ok = tr::preprocess_rgba(img.data(), w, h, 32, &pre, &error);
+            Expect(ok ? complete(pre, 32) : !error.empty(),
+                   std::to_string(w) + " x " + std::to_string(h) + (ok ? " accepted" : " rejected: " + error));
+        }
+    // At and below 1024 pixels nothing is downscaled.
+    const auto band = image(1024, 3);
+    error.clear();
+    const bool band_ok = tr::preprocess_rgba(band.data(), 1024, 3, 32, &pre, &error);
+    Expect(band_ok && complete(pre, 32), "1024 x 3 accepted: " + error);
+    // One opaque pixel: box of size 0 -> no crop.
+    std::vector<std::uint8_t> one(16 * 16 * 4, 0);
+    one[(8 * 16 + 8) * 4 + 3] = 255;
+    Expect(!tr::preprocess_rgba(one.data(), 16, 16, 32, &pre, &error) && !error.empty(), "one opaque pixel rejected");
+    // Nothing opaque, everything opaque.
+    const std::vector<std::uint8_t> none(16 * 16 * 4, 0), full(16 * 16 * 4, 255);
+    Expect(!tr::preprocess_rgba(none.data(), 16, 16, 32, &pre, &error) && !error.empty(), "empty alpha plane rejected");
+    Expect(!tr::preprocess_rgba(full.data(), 16, 16, 32, &pre, &error) && !error.empty(), "full alpha plane rejected");
+    // Missing arguments.
+    Expect(!tr::preprocess_rgba(nullptr, 16, 16, 32, &pre, &error) && !tr::preprocess_rgba(one.data(), 0, 16, 32, &pre, &error) &&
+               !tr::preprocess_rgba(one.data(), 16, -2, 32, &pre, &error) && !tr::preprocess_rgba(one.data(), 16, 16, 0, &pre, &error) &&
+               !tr::preprocess_rgba(one.data(), 16, 16, 32, nullptr, &error),
+           "null image, null result and non-positive sizes rejected");
+    // The resize itself.
+    const std::vector<std::uint8_t> src(50 * 2 * 4, 90);
+    Expect(tr::resize_pil_lanczos(src.data(), 4, 50, 2, 40, 0).empty() && tr::resize_pil_lanczos(src.data(), 4, 50, 2, 0, 40).empty() &&
+               tr::resize_pil_lanczos(src.data(), 4, 50, 2, -1, 4).empty() && tr::resize_pil_lanczos(src.data(), 4, 0, 2, 4, 4).empty() &&
+               tr::resize_pil_lanczos(src.data(), 4, 50, 0, 4, 4).empty() && tr::resize_pil_lanczos(src.data(), 0, 50, 2, 4, 4).empty() &&
+               tr::resize_pil_lanczos(nullptr, 4, 50, 2, 4, 4).empty(),
+           "LANCZOS resize with an empty source or target is empty");
+    bool same = true;
+    for (const auto& r : {tr::resize_pil_lanczos(src.data(), 4, 50, 2, 40, 1), tr::resize_pil_lanczos(src.data(), 4, 2, 50, 1, 40),
+                          tr::resize_pil_lanczos(src.data(), 4, 1, 1, 7, 9), tr::resize_pil_lanczos(src.data(), 4, 50, 2, 1, 1)}) {
+        same = same && !r.empty();
+        for (std::uint8_t v : r) same = same && v == 90;
+    }
+    Expect(same, "LANCZOS resize to one row / one column keeps a constant image");
+}
+
 }  // namespace
 
 int main() {
+    DegenerateTest();
     // constant image stays constant through LANCZOS (weights sum to 1)
     std::vector<std::uint8_t> flat(40 * 30 * 3, 177);
     auto r = tr::resize_pil_lanczos(flat.data(), 3, 40, 30, 17, 11);

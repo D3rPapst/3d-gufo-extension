@@ -72,7 +72,12 @@ bool load_clip_vision(const std::filesystem::path& dir, VitWeights* out, std::st
 // size = m, i.e. scale n / m, align_corners = False; transformers 4.46).
 std::vector<float> interpolate_positions(const std::vector<float>& table, int n, int m, int width);
 
-// utils/image.py prepare_image on packed RGBA8 -> square RGB8 of side *side.
+// Longest side of the square prepare_image crops around the alpha box (the result is
+// subject_padding times that). It bounds the memory for boxes that are very long in one direction.
+inline constexpr int kMaxSubjectSide = 16384;
+
+// utils/image.py prepare_image on packed RGBA8 -> square RGB8 of side *side. Throws
+// std::invalid_argument for a null or empty image and for a subject above kMaxSubjectSide.
 std::vector<std::uint8_t> prepare_image(const std::uint8_t* rgba, int width, int height, int* side);
 // [3, size, size] network inputs from the prepared square.
 std::vector<float> dino_pixels(const std::vector<std::uint8_t>& rgb, int side, int size = EncoderConfig::dino_size);

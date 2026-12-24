@@ -103,6 +103,7 @@ AaWeights torch_aa_weights(int in_size, int out_size) {
 
 std::vector<std::uint8_t> resize_pil_bilinear(const std::uint8_t* px, int ch, int width, int height, int out_width,
                                               int out_height) {
+    if (px == nullptr || ch <= 0 || width <= 0 || height <= 0 || out_width <= 0 || out_height <= 0) return {};
     const Coefficients cx = pil_bilinear_coefficients(width, out_width);
     const Coefficients cy = pil_bilinear_coefficients(height, out_height);
     const std::size_t C = static_cast<std::size_t>(ch);
@@ -139,6 +140,7 @@ std::vector<std::uint8_t> resize_pil_bilinear(const std::uint8_t* px, int ch, in
 }
 
 std::vector<float> resize_bicubic_aa(const float* plane, int width, int height, int out_width, int out_height) {
+    if (plane == nullptr || width <= 0 || height <= 0 || out_width <= 0 || out_height <= 0) return {};
     const AaWeights wx = torch_aa_weights(width, out_width);
     const AaWeights wy = torch_aa_weights(height, out_height);
     // Width first (the last dimension), then height.
@@ -168,7 +170,7 @@ std::vector<float> resize_bicubic_aa(const float* plane, int width, int height, 
 }
 
 bool prepare_image(const std::uint8_t* rgba, int width, int height, std::vector<std::uint8_t>* out, std::string* error) {
-    if (rgba == nullptr || width <= 0 || height <= 0) {
+    if (rgba == nullptr || out == nullptr || width <= 0 || height <= 0) {
         if (error) *error = "Direct3D-V3: empty image";
         return false;
     }
@@ -193,6 +195,12 @@ bool prepare_image(const std::uint8_t* rgba, int width, int height, std::vector<
     }
     const int cw = x1 - x0 + 1, chh = y1 - y0 + 1;
     const int side = std::max(cw, chh);
+    if (side > kMaxCutoutSide) {
+        if (error)
+            *error = "Direct3D-V3: input image is too large (the cutout of " + std::to_string(cw) + " x " + std::to_string(chh) +
+                     " pixels must be at most " + std::to_string(kMaxCutoutSide) + " pixels a side)";
+        return false;
+    }
     const int left = (side - cw) / 2, top = (side - chh) / 2;
     std::vector<std::uint8_t> square(static_cast<std::size_t>(side) * static_cast<std::size_t>(side) * 3, 255);
     for (int y = 0; y < chh; ++y)

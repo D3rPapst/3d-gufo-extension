@@ -16,13 +16,19 @@
 
 namespace gufo::direct3d_v3 {
 
-// RGBA8 -> [1536 * 1536 * 3] uint8, BGR, row-major.
+// Longest side of the square prepare_image pads the cutout to before the resize to 1536. It
+// bounds the memory of that square for cutouts that are very long in one direction.
+inline constexpr int kMaxCutoutSide = 16384;
+
+// RGBA8 (width * height * 4 bytes) -> [1536 * 1536 * 3] uint8, BGR, row-major. False (with *error)
+// for an empty image and for a cutout above kMaxCutoutSide.
 bool prepare_image(const std::uint8_t* rgba, int width, int height, std::vector<std::uint8_t>* out, std::string* error);
 
 // prepared (side x side x 3) -> CHW float [3, size, size], normalised.
 std::vector<float> stage_pixels(const std::vector<std::uint8_t>& prepared, int side, int size);
 
 // PIL Image.resize(BILINEAR) for 8-bit images (22-bit fixed point, horizontal pass first).
+// Both resize functions are empty when the source is null or a size is not positive.
 std::vector<std::uint8_t> resize_pil_bilinear(const std::uint8_t* pixels, int channels, int width, int height,
                                               int out_width, int out_height);
 

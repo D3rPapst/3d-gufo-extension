@@ -38,12 +38,17 @@ struct Preprocessed {
 // True when the alpha plane qualifies for the reference's alpha path.
 bool alpha_is_valid(const std::uint8_t* rgba, int width, int height, float min_ratio = 0.01f);
 
-// rgba: packed RGBA8, row-major. Returns false (with *error) when no usable alpha.
+// Longest side of the padded square preprocess_rgba builds around the alpha box. It bounds the
+// memory of that square (16384 * 16384 * 3 bytes) for boxes that are very long in one direction.
+inline constexpr int kMaxSquareSide = 16384;
+
+// rgba: packed RGBA8, row-major, width * height * 4 bytes. Returns false (with *error) when no
+// usable alpha, and when the padded square would be longer than kMaxSquareSide.
 bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocessed* out,
                      std::string* error, const PreprocessOptions& options = {});
 
 // PIL-exact bicubic resize of packed RGB8 (antialiased when downscaling, each pass
-// rounded to 8 bits), exposed for tests.
+// rounded to 8 bits), exposed for tests. Empty when the source is null or a size is not positive.
 std::vector<std::uint8_t> resize_rgb_pil_bicubic(const std::uint8_t* rgb, int width, int height,
                                                  int out_width, int out_height);
 

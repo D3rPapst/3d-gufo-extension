@@ -73,6 +73,7 @@ std::uint8_t clip8(std::int64_t value) {
 
 std::vector<std::uint8_t> resize_pil_lanczos(const std::uint8_t* px, int ch, int width, int height, int out_width,
                                              int out_height) {
+    if (px == nullptr || ch <= 0 || width <= 0 || height <= 0 || out_width <= 0 || out_height <= 0) return {};
     const Coefficients cx = make_coefficients(width, out_width);
     const Coefficients cy = make_coefficients(height, out_height);
     const std::size_t C = static_cast<std::size_t>(ch);
@@ -104,7 +105,7 @@ std::vector<std::uint8_t> resize_pil_lanczos(const std::uint8_t* px, int ch, int
 }
 
 bool preprocess_rgba(const std::uint8_t* rgba_in, int width, int height, int image, Preprocessed* out, std::string* error) {
-    if (width <= 0 || height <= 0) {
+    if (rgba_in == nullptr || out == nullptr || width <= 0 || height <= 0 || image <= 0) {
         if (error) *error = "empty image";
         return false;
     }
@@ -121,6 +122,12 @@ bool preprocess_rgba(const std::uint8_t* rgba_in, int width, int height, int ima
     if (max_size > 1024) {
         const double s = 1024.0 / max_size;
         const int nw = static_cast<int>(width * s), nh = static_cast<int>(height * s);
+        if (nw < 1 || nh < 1) {
+            if (error)
+                *error = "input image is too thin (" + std::to_string(width) + " x " + std::to_string(height) + " scales to " +
+                         std::to_string(nw) + " x " + std::to_string(nh) + ")";
+            return false;
+        }
         rgba = resize_pil_lanczos(rgba.data(), 4, width, height, nw, nh);
         width = nw;
         height = nh;
@@ -170,6 +177,10 @@ bool preprocess_rgba(const std::uint8_t* rgba_in, int width, int height, int ima
     out->square_size = sw;
     // DinoV3FeatureExtractor: resize to (image, image) LANCZOS, / 255, ImageNet normalisation.
     const std::vector<std::uint8_t> resized = resize_pil_lanczos(crop.data(), 3, sw, sh, image, image);
+    if (resized.size() != static_cast<std::size_t>(image) * static_cast<std::size_t>(image) * 3) {
+        if (error) *error = "input image could not be scaled";
+        return false;
+    }
     constexpr float kMean[3] = {0.485f, 0.456f, 0.406f};
     constexpr float kStd[3] = {0.229f, 0.224f, 0.225f};
     out->image = image;

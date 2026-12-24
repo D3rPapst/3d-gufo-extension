@@ -7,6 +7,7 @@
 // interval, BF16 time, result in the coarse mesh's box).
 // Written with AI assistance (Claude Code), 2026-12-13.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -325,7 +326,64 @@ void TestPipeline() {
 
 }  // namespace
 
+// Degenerate request images: thin cutouts in both directions, one pixel, empty and full alpha
+// planes, cutouts that are very long in one direction, the resizes with an empty source or target.
+void TestPreprocessDegenerate() {
+    auto image = [](int w, int h, int x0, int y0, int x1, int y1) {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 0);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                std::uint8_t* p = px.data() + (static_cast<std::size_t>(y) * w + x) * 4;
+                p[0] = 200; p[1] = 10; p[2] = 20; p[3] = 255;
+            }
+        return px;
+    };
+    const std::size_t full_size = static_cast<std::size_t>(d::kPrepareSize) * d::kPrepareSize * 3;
+    std::vector<std::uint8_t> out;
+    std::string err;
+    for (const auto& c : {std::array<int, 6>{1000, 1000, 0, 500, 1000, 502}, std::array<int, 6>{1000, 1000, 500, 0, 502, 1000},
+                          std::array<int, 6>{1000, 1000, 0, 500, 1000, 501}, std::array<int, 6>{1000, 1000, 500, 0, 501, 1000},
+                          std::array<int, 6>{64, 64, 30, 30, 31, 31}, std::array<int, 6>{64, 48, 0, 0, 0, 0},
+                          std::array<int, 6>{64, 48, 0, 0, 64, 48}, std::array<int, 6>{1, 1, 0, 0, 1, 1}}) {
+        const auto img = image(c[0], c[1], c[2], c[3], c[4], c[5]);
+        out.clear();
+        err.clear();
+        const bool ok = d::prepare_image(img.data(), c[0], c[1], &out, &err);
+        Expect(ok && out.size() == full_size,
+               "prepare_image " + std::to_string(c[0]) + " x " + std::to_string(c[1]) + ", visible " + std::to_string(c[4] - c[2]) + " x " +
+                   std::to_string(c[5] - c[3]) + " " + err);
+    }
+    // A cutout of 20000 x 4 would be padded to 20000 x 20000 pixels (1.2 GB).
+    const auto wide = image(20000, 4, 0, 0, 20000, 4);
+    err.clear();
+    const bool wide_ok = d::prepare_image(wide.data(), 20000, 4, &out, &err);
+    Expect(!wide_ok && err.find("too large") != std::string::npos, "20000 x 4 rejected: " + err);
+    const auto tall = image(4, 20000, 0, 0, 4, 20000);
+    Expect(!d::prepare_image(tall.data(), 4, 20000, &out, &err) && err.find("too large") != std::string::npos, "4 x 20000 rejected");
+    Expect(!d::prepare_image(nullptr, 4, 4, &out, &err) && !d::prepare_image(tall.data(), 0, 4, &out, &err) &&
+               !d::prepare_image(tall.data(), 4, -1, &out, &err) && !d::prepare_image(tall.data(), 4, 4, nullptr, &err),
+           "null image, null result and non-positive sizes rejected");
+    const std::vector<std::uint8_t> src(50 * 2 * 3, 90);
+    Expect(d::resize_pil_bilinear(src.data(), 3, 50, 2, 40, 0).empty() && d::resize_pil_bilinear(src.data(), 3, 50, 2, 0, 40).empty() &&
+               d::resize_pil_bilinear(src.data(), 3, 0, 2, 4, 4).empty() && d::resize_pil_bilinear(src.data(), 3, 50, 0, 4, 4).empty() &&
+               d::resize_pil_bilinear(src.data(), 0, 50, 2, 4, 4).empty() && d::resize_pil_bilinear(nullptr, 3, 50, 2, 4, 4).empty(),
+           "bilinear resize with an empty source or target is empty");
+    const std::vector<float> plane(50 * 2, 0.5f);
+    Expect(d::resize_bicubic_aa(plane.data(), 50, 2, 40, 0).empty() && d::resize_bicubic_aa(plane.data(), 50, 2, 0, 40).empty() &&
+               d::resize_bicubic_aa(plane.data(), 0, 2, 4, 4).empty() && d::resize_bicubic_aa(plane.data(), 50, 0, 4, 4).empty() &&
+               d::resize_bicubic_aa(nullptr, 50, 2, 4, 4).empty(),
+           "bicubic AA resize with an empty source or target is empty");
+    bool same = true;
+    for (const auto& r : {d::resize_pil_bilinear(src.data(), 3, 50, 2, 40, 1), d::resize_pil_bilinear(src.data(), 3, 2, 50, 1, 40),
+                          d::resize_pil_bilinear(src.data(), 3, 1, 1, 7, 9)}) {
+        same = same && !r.empty();
+        for (std::uint8_t v : r) same = same && v == 90;
+    }
+    Expect(same, "bilinear resize to one row / one column keeps a constant image");
+}
+
 int main() {
+    TestPreprocessDegenerate();
     TestConfig();
     TestSchedule();
     TestPartitionRope();

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 #include "src/models/hi3d/ops_cpu.hpp"
 #include "src/models/trellis2/preprocess.hpp"
@@ -162,6 +164,7 @@ bool load_clip_vision(const std::filesystem::path& dir, VitWeights* w, std::stri
 }
 
 std::vector<std::uint8_t> prepare_image(const std::uint8_t* rgba, int width, int height, int* side_out) {
+    if (rgba == nullptr || side_out == nullptr || width <= 0 || height <= 0) throw std::invalid_argument("Hi3D: empty image");
     // Alpha bounding box (getbbox: alpha != 0).
     int x0 = width, y0 = height, x1 = -1, y1 = -1;
     for (int y = 0; y < height; ++y)
@@ -184,6 +187,10 @@ std::vector<std::uint8_t> prepare_image(const std::uint8_t* rgba, int width, int
         upper = y0 - (side - h) / 2;
         sw = sh = side;
     }
+    if (std::max(sw, sh) > kMaxSubjectSide)
+        throw std::invalid_argument("Hi3D: input image is too large (the subject of " + std::to_string(sw) + " x " +
+                                    std::to_string(sh) + " pixels must be at most " + std::to_string(kMaxSubjectSide) +
+                                    " pixels a side)");
     // Composite over white: DIV255(out * (255 - a) + in * a).
     std::vector<std::uint8_t> white(static_cast<std::size_t>(sw) * sh * 3, 255);
     for (int y = 0; y < sh; ++y)
