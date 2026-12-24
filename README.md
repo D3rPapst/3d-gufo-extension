@@ -213,8 +213,11 @@ cmake --preset windows-release "-DGUFO_EXTENSIONS=gufo3d;gufo3d_hunyuan" "-DGUFO
 
 - CPU: the model tests and the provider tests (request checks, mapping, progress, cancellation,
   print step, probes, broken GLB files) run without weights: `ctest -L gufo3d`.
-- HIP (`gfx1151`, Windows): see the measurements above; they were taken with builds that still
-  contained the Hunyuan3D ports.
+- HIP (`gfx1151`, Windows): the measurements above were taken with builds that still contained the
+  Hunyuan3D ports. After the split (2026-12-24) the same requests were sent to the worker from
+  before the split and to one built from this tree: TripoSG and UniRig gave bit-identical files;
+  Hi3D differs between two starts of the same worker already, before and after alike. Benchmarks
+  of this tree: [docs/benchmarks](docs/benchmarks/README.md).
 - Not yet run: Linux, other GPUs, `gufo extension install` as a module.
 - The request mapping (`src/provider/object_runner.*`) also knows the request fields of the three
   models that the companion package `gufo3d_hunyuan` registers (`hunyuan3d-2.1`, `hunyuan3d-2mv`,
@@ -225,9 +228,10 @@ cmake --preset windows-release "-DGUFO_EXTENSIONS=gufo3d;gufo3d_hunyuan" "-DGUFO
 
 ## Benchmarks
 
-The registry asks for one gufo `benchmarks.json` per served model (category `3d`):
-`docs/benchmarks/<model>/benchmarks.json` for `triposg`, `trellis2`, `hi3d`, `direct3d-v3` and
-`unirig`.
+One gufo `benchmarks.json` per served model (category `3d`) is in `docs/benchmarks/<model>/`, for
+`triposg`, `trellis2`, `hi3d`, `direct3d-v3` and `unirig`; [docs/benchmarks/README.md](docs/benchmarks/README.md)
+has the numbers per test object, how they were measured and what is not measured (loading time;
+the cup for `hi3d` and `direct3d-v3`).
 
 ## Licence
 
