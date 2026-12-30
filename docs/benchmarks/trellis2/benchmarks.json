@@ -42,11 +42,11 @@
     }
   },
   "runs": {
-    "gufo-2026-12-24-2033813b-bench3d": {
+    "gufo-2026-12-30-2033813b-bench3d": {
       "engine": "gufo",
       "version": "2033813bea1aae7341e2d35cfe04887e0b041e3b",
       "dirty": false,
-      "date": "2026-12-24",
+      "date": "2026-12-30",
       "build": "windows-release",
       "command": [
         "gufo",
@@ -65,7 +65,7 @@
       "notes": [
         "Inputs: the bench3d objects, three procedural scenes (cup, stool, figure) rendered to 1024x1024 RGBA; this model gets one RGBA image.",
         "Default request of the model, seed 42. One warm-up request is not counted; then one timed request per object on the warm server.",
-        "wall_s is the mean over the 3 measured objects (cup 96.1 s, stool 43.5 s, figure 27.5 s): client wall time from POST until the result file is downloaded (status polled every 0.5 s). The time depends strongly on the object.",
+        "wall_s is the mean over the 3 measured objects (cup 103.5 s, stool 44.6 s, figure 27.9 s): client wall time from POST until the result file is downloaded (status polled every 0.5 s). The time depends strongly on the object.",
         "peak_resident_bytes is the highest sample over the timed requests of the server process's private working set plus its GPU process memory (Windows counters, dedicated + shared usage), sampled about every 1.3 s. On this integrated GPU both draw on the same system memory and may overlap, so the sum can overstate the footprint.",
         "Loading time is not measured: the worker answers its readiness probe before the weights are on the GPU, so launch-to-ready (0.5 to 9 s here) does not show the loading."
       ],
@@ -73,7 +73,7 @@
       "extension": {
         "name": "gufo3d",
         "version": "0.4.0",
-        "revision": "7b6bc2670a7e1602c7aab004adc77245d2f2a684"
+        "revision": "de37057dc00b124c7063008c1e35b40dc1d57f96"
       }
     }
   },
@@ -100,13 +100,13 @@
           "status": "measured",
           "metrics": {
             "wall_s": {
-              "value": 55.7,
+              "value": 58.6,
               "n": 3,
               "digits": 1,
-              "sd": 35.889224
+              "sd": 39.718066
             }
           },
-          "run": "gufo-2026-12-24-2033813b-bench3d"
+          "run": "gufo-2026-12-30-2033813b-bench3d"
         }
       ]
     },
@@ -150,12 +150,12 @@
           "status": "measured",
           "metrics": {
             "peak_resident_bytes": {
-              "value": 20316200960,
+              "value": 21109870592,
               "n": 3,
               "digits": 0
             }
           },
-          "run": "gufo-2026-12-24-2033813b-bench3d"
+          "run": "gufo-2026-12-30-2033813b-bench3d"
         }
       ]
     }

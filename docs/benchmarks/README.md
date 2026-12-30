@@ -4,16 +4,18 @@ One gufo `benchmarks.json` per served model (category `3d`), in `docs/benchmarks
 
 | Model | cup | stool | figure | mean wall time (objects) |
 | --- | --- | --- | --- | --- |
-| `triposg` | 545.9 s, 9.9 GiB, 200,000 faces, closed | 292.1 s, 8.6 GiB, 200,000 faces, closed | 171.4 s, 8.4 GiB, 200,000 faces, closed | 336.4 s (3) |
-| `trellis2` | 96.1 s, 18.9 GiB, 200,000 faces, closed | 43.5 s, 18.6 GiB, 200,000 faces, closed | 27.5 s, 18.5 GiB, 200,000 faces, closed | 55.7 s (3) |
-| `hi3d` | not finished within 12 min | 414.7 s, 19.2 GiB, 200,000 faces | 181.4 s, 15.7 GiB, 200,000 faces | 298.1 s (2) |
-| `direct3d-v3` | not finished within 15 min | 399.1 s, 18.8 GiB, 4,000,000 faces, closed | 204.0 s, 16.3 GiB, 2,026,950 faces, closed | 301.6 s (2) |
+| `triposg` | 542.6 s, 10.4 GiB, 200,000 faces, closed | 293.3 s, 8.9 GiB, 200,000 faces, closed | 170.7 s, 8.6 GiB, 200,000 faces, closed | 335.6 s (3) |
+| `trellis2` | 103.5 s, 19.7 GiB, 200,000 faces, closed | 44.6 s, 16.9 GiB, 200,000 faces, closed | 27.9 s, 15.3 GiB, 200,000 faces, closed | 58.6 s (3) |
+| `hi3d` | not finished within 12 min | 407.6 s, 19.2 GiB, 200,000 faces | 188.5 s, 15.7 GiB, 200,000 faces | 298.0 s (2) |
+| `direct3d-v3` | not finished within 15 min | 405.0 s, 20.6 GiB, 4,000,000 faces, closed | 198.8 s, 14.7 GiB, 2,034,366 faces, closed | 301.9 s (2) |
 
 Each cell: client wall time of one request (POST until the result is downloaded), the peak
 memory of the server during that request, and the result mesh. One request per object with the
 model's default settings and seed 42, on a warm server; a warm-up request before is not counted.
-Measured on 2026-12-24 on gfx1151 under Windows (Strix Halo) with one `gufo.exe` built from
-gufo3d `7b6bc267` and gufo3d_hunyuan `371a98a6` through `gufo serve object-generation`.
+Measured on 2026-12-30 on gfx1151 under Windows (Strix Halo) through
+`gufo serve object-generation`, with one `gufo.exe` built from this package alone at the code
+commit `de37057dc00b124c7063008c1e35b40dc1d57f96`, which the files name as the measured revision.
+The release commit adds only these benchmark files and Markdown on top of it.
 
 - "closed" means: after welding equal positions, every edge of the result has exactly two
   faces (checked by the evaluation script).
@@ -32,15 +34,12 @@ gufo3d `7b6bc267` and gufo3d_hunyuan `371a98a6` through `gufo serve object-gener
   the function behind `model-bench.py record`) and pass `tools/registry.py benchmarks` of the
   extension registry. The numbers are the maintainer's own measurements.
 - `triposg` and `trellis2` get the image; `trellis2` runs its default request (512, no texture).
-- `hi3d` and `direct3d-v3` get the image and a coarse mesh as `gufo.mesh`: the Hunyuan3D-2.1 result
-  for the same object from the same benchmark run (a model of the companion package
-  gufo3d_hunyuan). For the cup, their requests did not finish within the time limit of the
-  benchmark (12 and 15 minutes) and were cancelled, so the cup is not part of their numbers.
-
-**Status of these numbers.** The runs above measured gufo3d `7b6bc267`. The code of this commit
-differs from it: a provider and an optional TripoSG extraction path were removed, and request
-images, Hi3D's voxeliser and the safetensors reader got the input limits described in the README.
-For normal inputs these changes do not alter what the models compute, but they are code changes,
-so the runs will be repeated on the release commit before it is submitted. In that run `hi3d` and
-`direct3d-v3` get the `triposg` result for the same object as `gufo.mesh`, a model of this package,
-so that the runs can be repeated with this package alone.
+- `hi3d` and `direct3d-v3` get the image and, as `gufo.mesh`, the `triposg` result for the same
+  object from the same run, so the runs need nothing outside this package. The mesh is passed as
+  TripoSG wrote it, without any alignment step: TripoSG writes the glTF frame (Y up, front
+  towards +Z) that `direct3d-v3` expects, as Hunyuan3D-2.1 does. This was checked before the run
+  on earlier results of both models for the same objects (same frame, best overlap without any
+  rotation or mirroring). For the cup, the requests of `hi3d` and `direct3d-v3` did not finish
+  within the time limit of the benchmark (12 and 15 minutes) and were cancelled, so the cup is
+  not part of their numbers (the same happened in the earlier run with the Hunyuan3D-2.1 result
+  as the coarse mesh).
