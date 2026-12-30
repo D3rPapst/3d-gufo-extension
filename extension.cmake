@@ -1,4 +1,4 @@
-# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2), mesh refinement (Hi3D, Direct3D-V3), rigging (UniRig)
+# gufo3d: image -> 3D mesh (TripoSG, TRELLIS.2), mesh refinement (Hi3D, Direct3D-V3)
 # and print preparation (watertight single body, STL / print GLB) as object_generation providers of
 # Gufo's experimental media capability (`gufo serve object-generation`, POST /v1/3d/generations).
 #
@@ -51,13 +51,15 @@ if(TARGET gufo3d_xatlas)
 endif()
 
 # Print-ready meshes (voxel closing, marching cubes, snap onto the surface, Taubin, colours,
-# millimetre scale, STL / GLB) and the input alpha cleanup (detached islands). CPU only. TripoSG's
-# marching cubes lives here so the generators and the print step share it.
+# millimetre scale, STL / GLB), the input alpha cleanup (detached islands) and the GLB scene reader
+# (glb_scene.cpp, used by gufo3d_hunyuan's paint port). CPU only. TripoSG's marching cubes lives here
+# so the generators and the print step share it.
 gufo_extension_target(
   NAME gufo3d_mesh_print
   SOURCES
     src/core/mesh/print_ready.cpp
     src/core/image/alpha_islands.cpp
+    src/core/mesh/glb_scene.cpp
     src/models/triposg/marching_cubes.cpp
     src/models/triposg/marching_cubes_lewiner.cpp
     src/models/triposg/dual_marching_cubes.cpp
@@ -158,27 +160,6 @@ gufo_extension_target(
 gufo3d_public_root(gufo3d_direct3d_v3_cpu)
 gufo3d_use_openmp(gufo3d_direct3d_v3_cpu)
 
-# UniRig (automatic rigging) CPU side: GLB in/out with armature and skin, mesh preparation, samplers,
-# FPS, voxel skin prior (voxelisation + Dijkstra), PTv3 grid / serialisation / neighbour tables, the
-# skeleton tokenizer with HF-style beam sampling, reskin and the pipeline over the network interfaces.
-gufo_extension_target(
-  NAME gufo3d_unirig_cpu
-  SOURCES
-    src/models/unirig/prep.cpp
-    src/models/unirig/skeleton.cpp
-    src/models/unirig/skeleton_check.cpp
-    src/models/unirig/glb_rig.cpp
-    src/models/unirig/head_region.cpp
-    src/models/unirig/pipeline.cpp
-    src/models/unirig/runner_common.cpp
-  LINK_LIBRARIES
-    gufo3d_triposg_cpu
-    gufo_ext_runtime
-    gufo_ext_core
-)
-gufo3d_public_root(gufo3d_unirig_cpu)
-gufo3d_use_openmp(gufo3d_unirig_cpu)
-
 # Server runners without a GPU: each CreateObjektRunner reports the missing HIP build.
 gufo_extension_target(
   NAME gufo3d_runner_stubs
@@ -187,11 +168,9 @@ gufo_extension_target(
     src/models/trellis2/runner_stub.cpp
     src/models/hi3d/runner_stub.cpp
     src/models/direct3d_v3/runner_stub.cpp
-    src/models/unirig/runner_stub.cpp
   LINK_LIBRARIES
     gufo3d_mesh_print
     gufo3d_direct3d_v3_cpu
-    gufo3d_unirig_cpu
     gufo_ext_runtime
 )
 gufo3d_public_root(gufo3d_runner_stubs)
@@ -221,6 +200,8 @@ gufo3d_test(gufo3d_mesh_print_ready_test tests/core/mesh_print_ready_test.cpp gu
 gufo3d_test(gufo3d_alpha_islands_test tests/core/alpha_islands_test.cpp gufo3d_mesh_print)
 # Broken and mutated GLB files against the readers (request input: gufo.mesh).
 gufo3d_test(gufo3d_mesh_glb_malformed_test tests/core/glb_malformed_test.cpp "gufo3d_trellis2_cpu;gufo3d_mesh_print")
+# safetensors header checks (src/models/gufo3d/tensor_file.cpp).
+gufo3d_test(gufo3d_tensor_file_test tests/models/gufo3d/tensor_file_test.cpp gufo3d_triposg_cpu)
 foreach(name marching_cubes glb_writer preprocess dinov2_cpu dinov2_positions dit_cpu vae_cpu sdf_grid thin_sheet)
   gufo3d_test(gufo3d_triposg_${name}_test tests/models/triposg/${name}_test.cpp gufo3d_triposg_cpu)
 endforeach()
@@ -231,10 +212,6 @@ endforeach()
 gufo3d_test(gufo3d_hi3d_cpu_test tests/models/hi3d/hi3d_cpu_test.cpp gufo3d_hi3d_cpu)
 gufo3d_test(gufo3d_hi3d_dump_test tests/models/hi3d/hi3d_dump_test.cpp gufo3d_hi3d_cpu)
 gufo3d_test(gufo3d_direct3d_v3_cpu_test tests/models/direct3d_v3/direct3d_v3_cpu_test.cpp gufo3d_direct3d_v3_cpu)
-gufo3d_test(gufo3d_unirig_cpu_test tests/models/unirig/unirig_cpu_test.cpp gufo3d_unirig_cpu)
-gufo3d_test(gufo3d_unirig_glb_malformed_test tests/models/unirig/glb_malformed_test.cpp gufo3d_unirig_cpu)
-gufo3d_test(gufo3d_unirig_head_region_test tests/models/unirig/head_region_test.cpp gufo3d_unirig_cpu)
-gufo3d_test(gufo3d_unirig_skeleton_check_test tests/models/unirig/skeleton_check_test.cpp gufo3d_unirig_cpu)
 
 # ---------------------------------------------------------------------------------------------
 # HIP. External extensions may not include gufo's private tree, so the Qwen-Image BF16 runtime
@@ -313,7 +290,7 @@ gufo3d_hip_model(gufo3d_trellis2
   LINK_LIBRARIES gufo3d_trellis2_cpu gufo3d_qi_hip gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas
   HIP_OPTIONS -O3 -ffp-contract=off)
 # General HIP building blocks (device arrays, GEMMs, LayerNorm, attention, allocator): MIT
-# infrastructure of this package, used by Hi3D, Direct3D-V3 and UniRig and exported for others.
+# infrastructure of this package, used by Hi3D and Direct3D-V3 and exported for others.
 # Same HIP options as the Hi3D library it was split from.
 gufo3d_hip_model(gufo3d_hip_ops
   HIP_SOURCES src/core/hip/ops.hip
@@ -331,12 +308,6 @@ gufo3d_hip_model(gufo3d_direct3d_v3
   SOURCES src/models/direct3d_v3/runner.cpp
   HIP_SOURCES src/models/direct3d_v3/ops.hip src/models/direct3d_v3/dino.hip src/models/direct3d_v3/dit.hip
   LINK_LIBRARIES gufo3d_direct3d_v3_cpu gufo3d_hip_ops gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
-  HIP_OPTIONS -O3)
-gufo3d_hip_model(gufo3d_unirig
-  DEFINE GUFO_UNIRIG_HIP
-  SOURCES src/models/unirig/runner.cpp
-  HIP_SOURCES src/models/unirig/net.hip
-  LINK_LIBRARIES gufo3d_unirig_cpu gufo3d_hip_ops gufo_ext_runtime gufo_ext_hip hip::host roc::rocblas roc::hipblaslt
   HIP_OPTIONS -O3)
 # object_generation providers (Gufo's experimental 3D capability, `gufo serve object-generation`,
 # POST /v1/3d/generations). gufo3d_provider is the registration target: probes, request checks,
@@ -358,7 +329,7 @@ gufo_extension_target(
   NAME gufo3d_provider_hip
   SOURCES src/provider/provider_hip.cpp
   LINK_LIBRARIES gufo3d_provider gufo3d_triposg gufo3d_trellis2 gufo3d_hi3d gufo3d_direct3d_v3
-                 gufo3d_unirig gufo_ext_runtime gufo_ext_hip hip::host
+                 gufo_ext_runtime gufo_ext_hip hip::host
 )
 if(TARGET gufo3d_provider_hip)
   target_compile_definitions(gufo3d_provider_hip PRIVATE ENGINE_ENABLE_HIP=1)
@@ -371,8 +342,7 @@ gufo3d_test(gufo3d_provider_probe_test tests/provider/probe_test.cpp gufo3d_prov
 # GPU checks (weights, minutes of GPU): built on request, run in a GPU pause
 # (gpu/pause-gpu-test.ps1). Not registered with ctest.
 foreach(pair "gufo3d_hi3d_gpu_test;tests/models/hi3d/hi3d_gpu_test.cpp;gufo3d_hi3d"
-             "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3"
-             "gufo3d_unirig_gpu_test;tests/models/unirig/unirig_gpu_test.cpp;gufo3d_unirig")
+             "gufo3d_direct3d_v3_gpu_test;tests/models/direct3d_v3/direct3d_v3_gpu_test.cpp;gufo3d_direct3d_v3")
   list(GET pair 0 name)
   list(GET pair 1 source)
   list(GET pair 2 library)
@@ -390,7 +360,7 @@ endforeach()
 # Libraries another extension may link as gufo::<name> when it lists "gufo3d" in `depends`
 # (hosts without gufo_extension_export simply have no dependents).
 if(COMMAND gufo_extension_export)
-  foreach(name gufo3d_mesh_print gufo3d_xatlas gufo3d_triposg_cpu gufo3d_trellis2_cpu gufo3d_unirig_cpu
+  foreach(name gufo3d_mesh_print gufo3d_xatlas gufo3d_triposg_cpu gufo3d_trellis2_cpu
                gufo3d_qi_hip gufo3d_triposg gufo3d_hip_ops gufo3d_provider)
     gufo_extension_export(TARGET ${name} NAME ${name})
   endforeach()

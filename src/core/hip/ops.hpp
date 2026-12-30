@@ -1,7 +1,7 @@
 // General HIP building blocks for the GPU paths of this package (gfx1151), self-contained on
 // the HIP runtime, rocBLAS and hipBLASLt (no Qwen-Image runtime). Infrastructure written for
 // this project; it ports no model code and is under the MIT licence of the package. Used by
-// Hi3D, Direct3D-V3 and UniRig here and by other packages through the gufo::gufo3d_hip_ops
+// Hi3D and Direct3D-V3 here and by other packages through the gufo::gufo3d_hip_ops
 // export. (Until 0.3.0 this lived in src/models/hi3d/hip_ops.*; the Hi3D-specific operators
 // stayed there.)
 //   * device arrays, rocBLAS GEMM on the CPU loaders' transposed [in, out] matrices,

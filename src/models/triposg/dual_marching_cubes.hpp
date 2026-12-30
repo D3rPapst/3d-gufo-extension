@@ -1,5 +1,5 @@
-// TripoSG: dual marching cubes (Nielson, "Dual Marching Cubes", IEEE Visualization 2004) as
-// used by the original's default extraction path (flash_extract_geometry + DiffDMC).
+// TripoSG: dual marching cubes (Nielson, "Dual Marching Cubes", IEEE Visualization 2004), an
+// optional surface method (GUFO_TRIPOSG_MC=dmc).
 // Written from the paper's description, no code taken from other implementations.
 //
 // One vertex per surface patch of a cell (a cell holds 1-4 patches): the mean of the patch's
@@ -10,7 +10,7 @@
 // on the four face values, so both cells of a face agree and the surface is closed. The
 // interior ambiguity of a cell (tunnel cases) is not resolved: such a cell gets one patch.
 //
-// Samples may be NaN (not queried, as the original's flash path): a cell with a NaN corner has
+// Samples may be NaN (not queried): a cell with a NaN corner has
 // no vertex and the quads that need it are skipped (counted in skipped_quads).
 // AI-assisted (Claude Code), 2026-12-21.
 #pragma once

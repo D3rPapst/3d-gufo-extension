@@ -1,13 +1,6 @@
 // TripoSG: geometry extraction beyond the 512 grid of sdf_grid.hpp.
 //
-// 1. extract_flash_grid: the original's default path (flash_extract_geometry): a dense 64^3
-//    grid, then 127, 253 and 505 points per axis; each level queries only the points near the
-//    previous level's surface (sign change to one of the 6 neighbours or |value| < 0.95,
-//    dilated by 2 coarse points on the intermediate levels and by 2 fine points on the last).
-//    Points that are not queried stay NaN in the final grid (no interpolation); the original
-//    then runs dual marching cubes (dual_marching_cubes.hpp), which skips NaN cells.
-//
-// 2. refine_mesh_blockwise: one more band level on top of a coarse grid, `factor` fine cells per
+// refine_mesh_blockwise: one more band level on top of a coarse grid, `factor` fine cells per
 //    coarse cell (512 -> 1023 points per axis for "1024", factor 3 -> 1534 for "1536", factor 4 ->
 //    2045 for "2048") without ever holding the fine grid: the fine lattice is processed
 //    in blocks of coarse cells; per block the band points (the same band rule as
@@ -31,18 +24,6 @@ namespace gufo::triposg {
 
 // IEEE half quiet NaN (ScalarGrid::float_to_half maps NaN to infinity).
 constexpr std::uint16_t kHalfNaN = 0x7E00;
-
-struct FlashGridOptions {
-    float bounds = 1.005f;                     // the pipeline passes 1.005 (flash default 1.01)
-    std::vector<int> points = {64, 127, 253, 505};  // octree depth 9, min resolution 63, mini grids 4
-    float near = 0.95f;                        // |logit - iso| < near marks a point as well
-    float iso = 0.f;                           // level (the original's mc_level); sign tests use value - iso
-    std::size_t chunk = 1 << 18;               // points per query call
-    std::function<void(int level, std::size_t done, std::size_t total)> progress_points;
-};
-
-// Final grid in out->half (NaN where not queried), out->n = points.back().
-bool extract_flash_grid(const SdfQuery& query, const FlashGridOptions& options, SdfGridResult* out, std::string* error);
 
 enum class SurfaceMethod { mc_classic, mc_join, mc_lewiner, dmc };
 

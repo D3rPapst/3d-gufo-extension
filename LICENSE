@@ -17,7 +17,7 @@ with the following exceptions. NOTICE lists every ported project with its copyri
    licence above 200,000 monthly active users or USD 1,000,000 of monthly revenue (section 5)
    and its Acceptable Use Policy (section 6, Schedule 1). README.md summarises them.
    Only the Hi3D provider uses these directories. The other models (TripoSG, TRELLIS.2,
-   Direct3D-V3, UniRig) and extensions that build on this package include no file from them:
+   Direct3D-V3) and extensions that build on this package include no file from them:
    the general HIP building blocks they share with Hi3D (device arrays, GEMMs, LayerNorm,
    attention, allocator) are src/core/hip/, and the PyTorch-compatible random generator is
    src/core/numeric/; both are infrastructure of this project under the MIT License and port
@@ -45,8 +45,8 @@ Model weights are not part of this repository. Each set of weights has its own l
 (README.md, "Models"); in particular the DINOv3 weights are under Meta's DINOv3 License
 (licenses/dinov3.txt) and the Hi3D weights under the Hi3D Open License Agreement.
 
-This repository contains no code derived from Tencent's Hunyuan3D sources. The Hunyuan3D ports
-live in the separate package gufo3d_hunyuan, which has its own licence.
+This repository contains no code derived from Tencent's sources (Hunyuan3D, FlashVDM). The
+Hunyuan3D ports live in the separate package gufo3d_hunyuan, which has its own licence.
 
 --------------------------------------------------------------------------------
 

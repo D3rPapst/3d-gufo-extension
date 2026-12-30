@@ -3,6 +3,7 @@
 #include "src/models/hi3d/voxelize.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
@@ -57,6 +58,7 @@ bool triangle_overlaps_voxel(const float* a, const float* b, const float* c, int
 std::vector<Coord> voxelize_surface(const trellis2::Mesh& mesh, int resolution) {
     std::vector<Coord> out;
     if (mesh.vertices.empty() || mesh.faces.empty()) return out;
+    if (resolution <= 0 || resolution > kMaxVoxelizeResolution) return out;
     float vmin[3] = {INFINITY, INFINITY, INFINITY}, vmax[3] = {-INFINITY, -INFINITY, -INFINITY};
     for (const auto& v : mesh.vertices) {
         const float p[3] = {v.x, v.y, v.z};
@@ -80,41 +82,45 @@ std::vector<Coord> voxelize_surface(const trellis2::Mesh& mesh, int resolution) 
         const float p[3] = {mesh.vertices[i].x, mesh.vertices[i].y, mesh.vertices[i].z};
         for (int d = 0; d < 3; ++d) nv[i * 3 + static_cast<std::size_t>(d)] = (p[d] - center[d]) * scale + half;
     }
-    std::vector<std::vector<std::uint64_t>> per_thread;
-#pragma omp parallel
-    {
-        std::vector<std::uint64_t> keys;
-#pragma omp for schedule(dynamic, 256)
-        for (std::int64_t f = 0; f < static_cast<std::int64_t>(mesh.faces.size()); ++f) {
-            const auto& t = mesh.faces[static_cast<std::size_t>(f)];
-            const float* a = nv.data() + static_cast<std::size_t>(t[0]) * 3;
-            const float* b = nv.data() + static_cast<std::size_t>(t[1]) * 3;
-            const float* c = nv.data() + static_cast<std::size_t>(t[2]) * 3;
-            int lo[3], hi[3];
-            for (int d = 0; d < 3; ++d) {
-                // clamped before the conversion: the mesh comes from a request, a degenerate one (no
-                // extent) gives non-finite coordinates here, and those then select no voxel
-                lo[d] = floor_between(std::min(std::min(a[d], b[d]), c[d]), 0, resolution);
-                hi[d] = floor_between(std::max(std::max(a[d], b[d]), c[d]), -1, resolution - 1);
-            }
-            for (int z = lo[2]; z <= hi[2]; ++z)
-                for (int y = lo[1]; y <= hi[1]; ++y)
-                    for (int x = lo[0]; x <= hi[0]; ++x)
-                        if (triangle_overlaps_voxel(a, b, c, x, y, z))
-                            keys.push_back((static_cast<std::uint64_t>(z) << 22) | (static_cast<std::uint64_t>(y) << 11) |
-                                           static_cast<std::uint64_t>(x));
+    // One bit per voxel, set while the faces are walked: memory res^3 / 8 bytes whatever the number
+    // of faces (a request mesh that repeats one large triangle many times used to store one key per
+    // face and voxel before the duplicates were removed). Reading the bits in (z, y, x) order gives the
+    // order of the sorted keys (z << 22) | (y << 11) | x. Nothing is allocated inside the parallel region.
+    const std::size_t res = static_cast<std::size_t>(resolution);
+    std::vector<std::uint64_t> bits((res * res * res + 63) / 64, 0);
+    std::uint64_t* words = bits.data();
+#pragma omp parallel for schedule(dynamic, 256)
+    for (std::int64_t f = 0; f < static_cast<std::int64_t>(mesh.faces.size()); ++f) {
+        const auto& t = mesh.faces[static_cast<std::size_t>(f)];
+        const float* a = nv.data() + static_cast<std::size_t>(t[0]) * 3;
+        const float* b = nv.data() + static_cast<std::size_t>(t[1]) * 3;
+        const float* c = nv.data() + static_cast<std::size_t>(t[2]) * 3;
+        int lo[3], hi[3];
+        for (int d = 0; d < 3; ++d) {
+            // clamped before the conversion: the mesh comes from a request, a degenerate one (no
+            // extent) gives non-finite coordinates here, and those then select no voxel
+            lo[d] = floor_between(std::min(std::min(a[d], b[d]), c[d]), 0, resolution);
+            hi[d] = floor_between(std::max(std::max(a[d], b[d]), c[d]), -1, resolution - 1);
         }
-#pragma omp critical
-        per_thread.push_back(std::move(keys));
+        for (int z = lo[2]; z <= hi[2]; ++z)
+            for (int y = lo[1]; y <= hi[1]; ++y)
+                for (int x = lo[0]; x <= hi[0]; ++x)
+                    if (triangle_overlaps_voxel(a, b, c, x, y, z)) {
+                        const std::size_t i = (static_cast<std::size_t>(z) * res + static_cast<std::size_t>(y)) * res +
+                                              static_cast<std::size_t>(x);
+                        const std::uint64_t bit = std::uint64_t{1} << (i & 63);
+#pragma omp atomic
+                        words[i >> 6] |= bit;
+                    }
     }
-    std::vector<std::uint64_t> all;
-    for (auto& k : per_thread) all.insert(all.end(), k.begin(), k.end());
-    std::sort(all.begin(), all.end());
-    all.erase(std::unique(all.begin(), all.end()), all.end());
-    out.reserve(all.size());
-    constexpr std::uint64_t mask = (1u << 11) - 1;
-    for (std::uint64_t k : all)
-        out.push_back(Coord{static_cast<int>(k & mask), static_cast<int>((k >> 11) & mask), static_cast<int>((k >> 22) & mask)});
+    std::size_t count = 0;
+    for (const std::uint64_t w : bits) count += static_cast<std::size_t>(std::popcount(w));
+    out.reserve(count);
+    for (std::size_t w = 0; w < bits.size(); ++w)
+        for (std::uint64_t m = bits[w]; m != 0; m &= m - 1) {
+            const std::size_t i = w * 64 + static_cast<std::size_t>(std::countr_zero(m));
+            out.push_back(Coord{static_cast<int>(i % res), static_cast<int>((i / res) % res), static_cast<int>(i / (res * res))});
+        }
     return out;
 }
 

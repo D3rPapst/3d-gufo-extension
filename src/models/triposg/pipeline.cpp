@@ -60,8 +60,7 @@ bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && ca
 // every request (worker environment): GUFO_TRIPOSG_BAND=logit1 (old |logit| < 1 band),
 // GUFO_TRIPOSG_DILATE=<n>, GUFO_TRIPOSG_MC=classic|join|lewiner|dmc (dmc = dual marching cubes),
 // GUFO_TRIPOSG_DENSE=1 (query the whole final grid, no band: reference; at 1024 about 1.07 G
-// queries), GUFO_TRIPOSG_PATH=flash (the original's default flash_extract_geometry: 64 -> 127 ->
-// 253 -> 505 points, unqueried points NaN, dual marching cubes), GUFO_TRIPOSG_RES=256|512|1024
+// queries), GUFO_TRIPOSG_RES=256|512|1024
 // (overrides the request; also 1536, 2048), GUFO_TRIPOSG_ISO=<level> (surface at value = level instead of 0; the
 // decoder is negative inside, so a positive level thickens thin parts; band and sign tests follow the
 // level), GUFO_TRIPOSG_ISO_LOCAL=<raise> (resolution >= 1024 only: raise the level by up to <raise>
@@ -80,7 +79,6 @@ struct GeometryChoice {
     MarchingCubesMethod mc = MarchingCubesMethod::lewiner;
     bool dmc = false;
     bool dense = false;
-    bool flash = false;
     int resolution = 0;  // 0 = as requested
     float iso = 0.f;
     float iso_local = kDefaultIsoLocal;
@@ -97,7 +95,6 @@ GeometryChoice geometry_choice() {
         else if (v == "dmc") g.dmc = true;
     }
     if (const char* d = std::getenv("GUFO_TRIPOSG_DENSE"); d && std::string(d) == "1") g.dense = true;
-    if (const char* p = std::getenv("GUFO_TRIPOSG_PATH"); p && std::string(p) == "flash") g.flash = true;
     if (const char* r = std::getenv("GUFO_TRIPOSG_RES"); r && *r) g.resolution = std::atoi(r);
     if (const char* i = std::getenv("GUFO_TRIPOSG_ISO"); i && *i) g.iso = static_cast<float>(std::atof(i));
     if (const char* i = std::getenv("GUFO_TRIPOSG_ISO_LOCAL"); i && *i) g.iso_local = static_cast<float>(std::atof(i));
@@ -106,7 +103,7 @@ GeometryChoice geometry_choice() {
 }
 
 const char* mc_name(const GeometryChoice& g) {
-    if (g.dmc || g.flash) return "dmc";
+    if (g.dmc) return "dmc";
     return g.mc == MarchingCubesMethod::lewiner ? "lewiner" : g.mc == MarchingCubesMethod::classic ? "classic" : "join";
 }
 
@@ -294,7 +291,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     }
     result->seconds_denoise = seconds_since(t0);
 
-    // 3. VAE decode on the hierarchical grid (or the original's flash grid), 4. surface.
+    // 3. VAE decode on the hierarchical grid, 4. surface.
     t0 = Clock::now();
     if (!m.vae->Prepare(x.data(), latent_tokens, error)) return false;
     const GeometryChoice gc = geometry_choice();
@@ -314,34 +311,7 @@ bool Pipeline::Generate(const std::uint8_t* rgba, int width, int height, const G
     std::size_t skipped_quads = 0, near_miss = 0, plateau_parts = 0, plateau_skipped = 0, plateau_parts_bridging = 0;
     std::string path_name;
     double mesh_seconds = 0;
-    if (gc.flash) {
-        // The original's default: flash_extract_geometry + DiffDMC on 505^3 with NaN holes.
-        path_name = "flash505";
-        FlashGridOptions fo;
-        fo.bounds = GeometryConfig::bounds;
-        fo.iso = gc.iso;
-        if (resolution < 512) fo.points = {64, 127, 253};
-        fo.progress_points = [&](int level, std::size_t done, std::size_t total) {
-            const double f = total > 0 ? static_cast<double>(std::min(done, total)) / static_cast<double>(total) : 1.0;
-            const double levels = static_cast<double>(fo.points.size());
-            report("decode", static_cast<int>((level + f) / levels * 1000.0), 1000);
-        };
-        SdfGridResult grid;
-        if (!extract_flash_grid(query, fo, &grid, error)) return false;
-        result->grid_points_per_level = grid.queried_per_level;
-        result->seconds_decode = seconds_since(t0);
-        t0 = Clock::now();
-        report("mesh", 0, 3);
-        nudge_off_level(&grid.half, gc.iso);
-        ScalarGrid sg;
-        sg.half_values = grid.half.data();
-        sg.nx = sg.ny = sg.nz = static_cast<std::size_t>(grid.n);
-        for (int a = 0; a < 3; ++a) { sg.min[a] = -GeometryConfig::bounds; sg.max[a] = GeometryConfig::bounds; }
-        DmcOptions dop;
-        dop.iso_level = gc.iso;
-        dop.inside_positive = false;
-        mesh = dual_marching_cubes(sg, dop, &skipped_quads);
-    } else if (resolution >= 1024) {
+    if (resolution >= 1024) {
         // Band 256 -> 512 as below, then one more band level with factor = resolution / 512 fine
         // cells per 512 cell (1024: 1023 points per axis, 1536: 1534, 2048: 2045), meshed block by
         // block (no full fine grid in memory). Dense: every fine point queried.

@@ -2,9 +2,12 @@
 // AI-assisted (Claude Code), 2026-11-29.
 #include "src/models/hi3d/encoder.hpp"
 
+#include "src/core/image/image_limits.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
 
 #include "src/models/hi3d/ops_cpu.hpp"
 #include "src/models/trellis2/preprocess.hpp"
@@ -162,6 +165,9 @@ bool load_clip_vision(const std::filesystem::path& dir, VitWeights* w, std::stri
 }
 
 std::vector<std::uint8_t> prepare_image(const std::uint8_t* rgba, int width, int height, int* side_out) {
+    // The callers (EncoderHip::Encode, the tests) turn the exception into the job's error.
+    if (const std::string why = gufo::models::gufo3d::image_side_error(width, height); !why.empty())
+        throw std::invalid_argument("Hi3D: " + why);
     // Alpha bounding box (getbbox: alpha != 0).
     int x0 = width, y0 = height, x1 = -1, y1 = -1;
     for (int y = 0; y < height; ++y)

@@ -14,6 +14,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "src/models/direct3d_v3/config.hpp"
@@ -323,10 +324,23 @@ void TestPipeline() {
     Expect(ms.volume > 0, "outward winding");
 }
 
+// Side limit: a 100000 x 1 image is refused instead of padding a 100000^2 square (about 30 GB).
+void TestImageSideLimit() {
+    for (const auto& [w, h] : {std::pair{100000, 1}, std::pair{1, 100000}, std::pair{8193, 8}}) {
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * h * 4, 255);
+        std::vector<std::uint8_t> out;
+        std::string err;
+        const bool ok = d::prepare_image(rgba.data(), w, h, &out, &err);
+        Expect(!ok && out.empty() && err.find("at most 8192") != std::string::npos,
+               "prepare_image side limit " + std::to_string(w) + " x " + std::to_string(h) + ": " + err);
+    }
+}
+
 }  // namespace
 
 int main() {
     TestConfig();
+    TestImageSideLimit();
     TestSchedule();
     TestPartitionRope();
     TestVoxelizeAndMc();

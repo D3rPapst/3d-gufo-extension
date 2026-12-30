@@ -1,7 +1,7 @@
 # 3d-gufo-extension
 
 Image to 3D for [Gufo](https://github.com/gufo-org/gufo): native C++/HIP ports of
-TripoSG, TRELLIS.2, the Hi3D and Direct3D-V3 mesh refiners and UniRig rigging, plus a print step that
+TripoSG, TRELLIS.2 and the Hi3D and Direct3D-V3 mesh refiners, plus a print step that
 turns any result into one watertight body (STL, or GLB with vertex colours) at a chosen
 height in millimetres. No Python and no PyTorch at run time.
 
@@ -38,11 +38,12 @@ with this tree.
   on the raw decoder surface with the whole atlas filled, normals joined across UV seams,
   decimation with edge-length and skinny-triangle costs, request option `metallic_scale`. At 1024
   with texture: 500,000 faces, 0 open and 0 non-manifold edges.
-- **UniRig** (provider `unirig`, new): a GLB in, the same mesh with skeleton and skin weights out;
-  `rigid_head` is off by default for `articulationxl` and on for `vroid`; the worker log and the
-  job telemetry say what the pipeline did. See docs/models/unirig.md.
-- **Request meshes are untrusted input:** the GLB readers check every index, size and offset taken
-  from the file (CPU tests with broken and mutated files, `ctest -R glb_malformed`).
+- **Request meshes and images are untrusted input:** the GLB readers check every index, size and
+  offset taken from the file (CPU tests with broken and mutated files, `ctest -R glb_malformed`);
+  images with a side above 8192 px are refused (Gufo limits the pixel count, not the aspect ratio,
+  and the preprocessors pad to a square of the longer side); Hi3D's voxeliser keeps one bit per
+  voxel, so a mesh that repeats a large triangle no longer needs memory per face and voxel; the
+  safetensors reader refuses malformed `data_offsets`.
 - The input images of all models lose small detached alpha islands before cropping; geometry log
   lines for TripoSG.
 
@@ -53,7 +54,7 @@ docs/models/direct3d-v3.md).
 
 | Item | Value |
 | --- | --- |
-| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hi3d`, `direct3d`, `unirig` (capability `object_generation`, experimental) |
+| Registry name | `gufo3d`: providers `triposg`, `trellis2`, `hi3d`, `direct3d` (capability `object_generation`, experimental) |
 | Maintainer | [@D3rPapst](https://github.com/D3rPapst) |
 | Extension API | `>= 0.3.82` (the experimental media capabilities of gufo-org/gufo#1832) |
 | Platforms | windows (AMD Strix Halo, `gfx1151`); Linux untested, not claimed |
@@ -69,7 +70,6 @@ gufo serve object-generation --model <models>\triposg\triposg.safetensors
 gufo serve object-generation --model <models>\trellis2 --trellis2-texture
 gufo serve object-generation --model <models>\Hi3Dv1.0 --max-request-bytes 134217728
 gufo serve object-generation --model <models>\Direct3D-V3-1.1 --max-request-bytes 134217728
-gufo serve object-generation --model <models>\unirig --max-request-bytes 134217728
 ```
 
 `POST /v1/3d/generations` runs a job (`GET .../{id}` for status and progress,
@@ -84,7 +84,7 @@ gufo serve object-generation --model <models>\unirig --max-request-bytes 1342177
 
 | Field | Models | Meaning |
 | --- | --- | --- |
-| `image` | all but unirig, required | PNG with alpha (the object cut out), or JPEG/WebP |
+| `image` | all, required | PNG with alpha (the object cut out), or JPEG/WebP; each side at most 8192 px |
 | `seed`, `steps` | all | sampler seed (default 42) and steps (TripoSG 50, TRELLIS.2 12, Hi3D 25, Direct3D-V3 15 per stage; at most 200) |
 | `guidance` | triposg, direct3d-v3 | CFG scale (default 7 / 4, 0..30) |
 | `response_format` | all | `glb` (default) or `stl` (the print step's binary STL, millimetres, Z up) |
@@ -95,7 +95,7 @@ gufo serve object-generation --model <models>\unirig --max-request-bytes 1342177
 | `gufo.view_2` .. `gufo.view_4` | trellis2 | further views of the same object (base64 or data URL) |
 | `gufo.multi_mode` | trellis2 | `stochastic` (default) or `multidiffusion` for several views |
 | `gufo.texture`, `gufo.texture_size` | trellis2 | texture flow (server started with `--trellis2-texture`); 0 = vertex colours, else baked PBR textures |
-| `gufo.mesh` | hi3d, direct3d-v3, unirig, required | the coarse mesh to refine, or the mesh to rig: base64 GLB or data URL |
+| `gufo.mesh` | hi3d, direct3d-v3, required | the coarse mesh to refine: base64 GLB or data URL |
 | `gufo.print_ready` | all | return the print GLB (one watertight body, millimetres) instead of the model's mesh |
 | `gufo.print_height_mm` / `gufo.print_eye_height_mm` | all | print size: total height, or sole-to-eye height (default 28 mm); `gufo.print_eye_ratio` 0.5..1 |
 
@@ -103,10 +103,9 @@ gufo serve object-generation --model <models>\unirig --max-request-bytes 1342177
 before a job is queued. The job's `gufo.telemetry` carries the mesh statistics, timings, the
 print check (`watertight`, size in mm) and the attribution text the model licences ask for.
 
-Hi3D and Direct3D-V3 refine a mesh another model made. Run a shape model first (`trellis2`, or a
-model of another package), then send its GLB as `gufo.mesh` together with the same image to a
-`hi3d` or `direct3d-v3` server. UniRig takes any GLB as `gufo.mesh` (see docs/models/unirig.md for
-its options).
+Hi3D and Direct3D-V3 refine a mesh another model made. Run a shape model first (`triposg` or
+`trellis2`, or a model of another package), then send its GLB as `gufo.mesh` together with the
+same image to a `hi3d` or `direct3d-v3` server.
 
 ### What the experimental contract does not cover yet
 
@@ -132,10 +131,11 @@ its options).
 | `trellis2` | image (1-4 views) → shape with vertex colours or PBR textures, 512 / 1024 / 1536 | [microsoft/TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) | MIT | [D3rPapst/trellis2-gufo](https://huggingface.co/D3rPapst/trellis2-gufo) (9.8 GB) + DINOv3 (convert yourself) |
 | `hi3d` | coarse mesh + image → fine closed mesh (shape only) | [hi3d-official/Hi3Dv1.0](https://huggingface.co/hi3d-official/Hi3Dv1.0) | Hi3D Open License 1.0 ("Powered by Hi3D 1.0", see [Licence](#licence)) | official safetensors, no conversion |
 | `direct3d-v3` | aligned coarse mesh + image → fine mesh (shape only), 512 / 1024 / 1536 | [wushuang98/Direct3D-V3-1.1](https://huggingface.co/wushuang98/Direct3D-V3-1.1) | MIT; image encoder DINOv3 License | official safetensors, no conversion, + the gated DINOv3 ViT-H+/16 |
-| `unirig` | mesh (GLB) → the same mesh with skeleton and skin weights | [VAST-AI/UniRig](https://huggingface.co/VAST-AI/UniRig) | MIT | convert yourself (`tools/unirig/convert.py`) |
 
-Converters use the Python standard library and numpy; nothing from a model folder is
-executed.
+The two converters (`tools/triposg/convert_hf_to_gufo.py`, `tools/trellis2/convert_hf_to_gufo.py`)
+use the Python standard library and numpy; nothing from a model folder is executed. The reference
+scripts under `tools/*/referenz/` are only for the parity checks against the original code and
+need PyTorch and a clone of that code.
 
 ```powershell
 # TripoSG: download the converted file, or convert the snapshot yourself
@@ -159,7 +159,7 @@ hf download facebook/dinov3-vith16plus-pretrain-lvd1689m --local-dir <models>\fa
 
 Per-model notes (architecture, measurements against the PyTorch references, limits):
 [triposg](docs/models/triposg.md), [trellis2](docs/models/trellis2.md),
-[hi3d](docs/models/hi3d.md), [direct3d-v3](docs/models/direct3d-v3.md), [unirig](docs/models/unirig.md).
+[hi3d](docs/models/hi3d.md), [direct3d-v3](docs/models/direct3d-v3.md).
 
 ## Print step
 
@@ -177,9 +177,9 @@ cmake --preset windows-cpu-test -DGUFO_EXTENSION_DIRS=D:/path/to/3d-gufo-extensi
 cmake --build --preset windows-cpu-test --target gufo3d_provider_object_runner_test --parallel 2
 ctest --test-dir build/windows-cpu-test -L gufo3d --output-on-failure
 
-# HIP (gfx1151): gufo.exe with the five providers, and the on-request GPU checks
+# HIP (gfx1151): gufo.exe with the four providers, and the on-request GPU checks
 cmake --preset windows-release -DBUILD_TESTING=ON -DGUFO_EXTENSION_DIRS=D:/path/to/3d-gufo-extension
-cmake --build build/windows-release --target gufo gufo3d_hi3d_gpu_test gufo3d_unirig_gpu_test
+cmake --build build/windows-release --target gufo gufo3d_hi3d_gpu_test gufo3d_direct3d_v3_gpu_test
 ```
 
 Without zlib (upstream Gufo) the PNG textures are compressed by a small built-in deflate.
@@ -200,10 +200,9 @@ cmake --preset windows-release "-DGUFO_EXTENSIONS=gufo3d;gufo3d_hunyuan" "-DGUFO
 | `src/models/trellis2` | sparse voxel engine, DINOv3, flow DiTs, sparse decoders, dual-grid mesh, texture baking (xatlas) |
 | `src/models/hi3d` | Hi3D flow transformer, PTv3 decoder, FlexiCubes, voxelization, refinement ladder (**Hi3D Open License 1.0, not MIT**) |
 | `src/models/direct3d_v3` | Direct3D-V3 DINOv3 ViT-H+, sparse SDF transformer with pixel-attention decoder, patch voxelisation, sparse marching cubes, cascade |
-| `src/models/unirig` | UniRig: GLB reader / writer with armature and skin, skeleton tokenizer, skin network, checks |
 | `src/core/hip`, `src/core/numeric` | general HIP building blocks (device arrays, GEMMs, LayerNorm, attention, allocator) and a PyTorch-compatible random generator, shared by the models; MIT |
 | `src/models/gufo3d` | safetensors reader and the vendored Qwen-Image BF16 HIP runtime (`gufo3d_qi`) |
-| `src/core/mesh` | print step |
+| `src/core/mesh`, `src/core/image` | print step, checked GLB access and the GLB scene reader; alpha cleanup and the image side limit |
 | `tests/` | CPU tests (`ctest -L gufo3d`), PyTorch dump comparisons and GPU checks (built on request) |
 | `tools/` | weight converters and reference scripts |
 | `src/provider` | the `object_generation` providers: probes, request checks, print step, result |
@@ -215,21 +214,25 @@ cmake --preset windows-release "-DGUFO_EXTENSIONS=gufo3d;gufo3d_hunyuan" "-DGUFO
   print step, probes, broken GLB files) run without weights: `ctest -L gufo3d`.
 - HIP (`gfx1151`, Windows): the measurements above were taken with builds that still contained the
   Hunyuan3D ports. After the split (2026-12-24) the same requests were sent to the worker from
-  before the split and to one built from this tree: TripoSG and UniRig gave bit-identical files;
-  Hi3D differs between two starts of the same worker already, before and after alike. Benchmarks
-  of this tree: [docs/benchmarks](docs/benchmarks/README.md).
-- Not yet run: Linux, other GPUs, `gufo extension install` as a module.
+  before the split and to one built from this tree: TripoSG gave bit-identical files; Hi3D
+  differs between two starts of the same worker already, before and after alike. Benchmarks:
+  [docs/benchmarks](docs/benchmarks/README.md).
+- `gufo extension install <local clone>@<commit>` built, loaded and listed the module on Windows
+  against Gufo `main` (Extension API 0.3.135) for an earlier commit of 0.4.0 (2026-12-28); it has
+  not been repeated for this commit. Not yet run: Linux, other GPUs.
 - The request mapping (`src/provider/object_runner.*`) also knows the request fields of the three
   models that the companion package `gufo3d_hunyuan` registers (`hunyuan3d-2.1`, `hunyuan3d-2mv`,
   `hunyuan3d-2.1-paint`). It is request plumbing written for this project; this package registers
-  no provider for them and contains no code derived from Tencent's sources.
+  no provider for them and contains no code derived from Tencent's sources (the optional flash
+  extraction path of the TripoSG port, which followed TripoSG's FlashVDM-derived functions, was
+  removed for this release).
 - Version 0.1.0 was a `"kind": "library"` extension for hosts with their own 3D service; Gufo builds
   before the experimental media capabilities cannot configure 0.2.0 or later.
 
 ## Benchmarks
 
 One gufo `benchmarks.json` per served model (category `3d`) is in `docs/benchmarks/<model>/`, for
-`triposg`, `trellis2`, `hi3d`, `direct3d-v3` and `unirig`; [docs/benchmarks/README.md](docs/benchmarks/README.md)
+`triposg`, `trellis2`, `hi3d` and `direct3d-v3`; [docs/benchmarks/README.md](docs/benchmarks/README.md)
 has the numbers per test object, how they were measured and what is not measured (loading time;
 the cup for `hi3d` and `direct3d-v3`).
 
@@ -239,11 +242,11 @@ SPDX: `MIT AND Apache-2.0 AND BSD-3-Clause AND LicenseRef-Hi3D-Open-License-1.0`
 says which files fall under which licence, [NOTICE](NOTICE) lists every ported project, and the
 full texts are in `licenses/`.
 
-- **MIT:** everything not named below, including the ports of TripoSG, TRELLIS.2, TRELLIS,
-  Direct3D-V3 and UniRig (all MIT upstream) and the vendored xatlas.
+- **MIT:** everything not named below, including the ports of TripoSG, TRELLIS.2, TRELLIS and
+  Direct3D-V3 (all MIT upstream), the mesh steps that follow CuMesh (MIT) and the vendored xatlas.
 - **`src/models/hi3d` is not MIT** (nor are `tools/hi3d` and `tests/models/hi3d`). It is a port of
   the Hi3D v1.0 inference code, used by the `hi3d` provider only: no other model includes a file
-  from it, and the building blocks Hi3D shares with Direct3D-V3 and UniRig are the MIT code in
+  from it, and the building blocks Hi3D shares with Direct3D-V3 are the MIT code in
   `src/core/hip` and `src/core/numeric`. A build of this package still contains the `hi3d`
   provider. It is licensed
   under the [Hi3D Open License Agreement Version 1.0](licenses/hi3d.txt)
@@ -278,5 +281,5 @@ Meta's DINOv3 weights, which are gated and under the [DINOv3 License](licenses/d
 return the notices these licences ask for as `attribution()`, and the providers put them into each
 job's telemetry.
 
-This package contains no code derived from Tencent's Hunyuan3D sources. Those ports are the
-separate package `gufo3d_hunyuan`.
+This package contains no code derived from Tencent's sources (Hunyuan3D, FlashVDM). The
+Hunyuan3D ports are the separate package `gufo3d_hunyuan`.

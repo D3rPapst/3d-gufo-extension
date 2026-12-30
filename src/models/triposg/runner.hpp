@@ -56,25 +56,6 @@ struct ObjektRequest {
     std::vector<std::uint8_t> mesh_glb;
     // Direct3D-V3: most sparse tokens per stage (0 = the model's default, 180 000).
     int max_tokens = 0;
-    // UniRig (rigging): skeleton class token, "articulationxl" (default) or "vroid".
-    std::string rig_class;
-    // UniRig: skull region follows the head joint 100 %: 1 on, 0 off, -1 by skeleton class
-    // (default: on for vroid, off for articulationxl; unirig::default_rigid_head).
-    int rig_rigid_head = -1;
-    // UniRig: region of the rigid head, "height" or "connected"; "" = environment GUFO_UNIRIG_RIGID_HEAD_MODE,
-    // else the default of the class (unirig::default_rigid_head_mode).
-    std::string rig_rigid_head_mode;
-    // UniRig: move an implausibly high head joint down (unirig::fix_head_joint): 1 on, 0 off, -1 = environment
-    // GUFO_UNIRIG_FIX_HEAD_JOINT, else the default of the class (unirig::default_fix_head_joint: on for vroid).
-    int rig_fix_head_joint = -1;
-    // UniRig: weights of free bones in the wrong place go to the other bones (unirig::check_stray_bones): 1 on, 0 off,
-    // -1 = environment GUFO_UNIRIG_FIX_STRAY_BONES, else the default of the class (unirig::default_fix_stray_bones: on for vroid).
-    int rig_fix_stray_bones = -1;
-    // UniRig: an implausible skeleton is generated again with the next seeds, at most this many times; -1 = environment
-    // GUFO_UNIRIG_RETRY_IMPLAUSIBLE, else the default of the class (unirig::default_retry_implausible: 3 for vroid).
-    int rig_retry_implausible = -1;
-    // UniRig: grammar of a complete humanoid (22 body + 30 hand joints); only with a class that has a parts table.
-    bool rig_full_hands = false;
     // Hunyuan3D Paint (texture an existing mesh): views of the multiview diffusion (6..9), view size
     // (512 / 768), RealESRGAN on the views, metallic / roughness, all references into the reference
     // attention (the original uses only the first).
@@ -94,7 +75,7 @@ struct ObjektResult {
     double seconds_encode = 0, seconds_denoise = 0, seconds_decode = 0, seconds_mesh = 0;
     int resolution = 0;       // grid actually used (TRELLIS.2 1536 may step down under the token cap; 0 = as requested)
     std::size_t tokens = 0;   // TRELLIS.2: tokens of the last shape flow
-    // Model specific telemetry: a JSON object (UniRig: bones, names, timings), "" = none.
+    // Model specific telemetry: a JSON object (TripoSG geometry, TRELLIS.2 mesh / texture), "" = none.
     std::string extra_json;
     // With request.print_ready: the exported mesh (glTF frame, Y up) with vertex colours when the
     // model has them; the service consumes and clears it.

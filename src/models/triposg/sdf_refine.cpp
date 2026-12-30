@@ -1,4 +1,4 @@
-// TripoSG: flash grid and blockwise band refinement (see sdf_refine.hpp).
+// TripoSG: blockwise band refinement (see sdf_refine.hpp).
 // AI-assisted (Claude Code), 2026-12-21.
 #include "sdf_refine.hpp"
 
@@ -14,43 +14,11 @@
 namespace gufo::triposg {
 namespace {
 
-constexpr float kSentinel = -10000.f;  // the original's "not queried" value on intermediate levels
 constexpr float kLevelMargin = 1e-2f;  // samples closer to the level are moved off it
 
 inline std::size_t idx3(std::size_t n, std::size_t x, std::size_t y, std::size_t z) { return (x * n + y) * n + z; }
 
 inline float coord(float b, std::size_t n, std::size_t i) { return -b + 2 * b * static_cast<float>(i) / static_cast<float>(n - 1); }
-
-int sign_of(float v) { return v > 0.f ? 1 : v < 0.f ? -1 : 0; }
-
-// extract_near_surface_volume_fn (mc_level 0) + |v| < near: invalid points (sentinel) are never
-// marked, invalid neighbours count as the point itself, the border replicates.
-std::vector<std::uint8_t> flash_near(const std::vector<float>& g, std::size_t n, float near, float iso) {
-    std::vector<std::uint8_t> m(g.size(), 0);
-    for (std::size_t x = 0; x < n; ++x)
-        for (std::size_t y = 0; y < n; ++y)
-            for (std::size_t z = 0; z < n; ++z) {
-                const float raw = g[idx3(n, x, y, z)];
-                if (!(raw > -9000.f)) continue;
-                const float v = raw - iso;
-                if (std::fabs(v) < near) { m[idx3(n, x, y, z)] = 1; continue; }
-                const int s = sign_of(v);
-                const std::size_t c[3] = {x, y, z};
-                bool differs = false;
-                for (int a = 0; a < 3 && !differs; ++a)
-                    for (int d = -1; d <= 1 && !differs; d += 2) {
-                        std::size_t q[3] = {c[0], c[1], c[2]};
-                        if (d < 0 && q[a] == 0) continue;
-                        if (d > 0 && q[a] + 1 >= n) continue;
-                        q[a] = d < 0 ? q[a] - 1 : q[a] + 1;
-                        const float wr = g[idx3(n, q[0], q[1], q[2])];
-                        const float w = wr > -9000.f ? wr - iso : v;
-                        if (sign_of(w) != s) differs = true;
-                    }
-                if (differs) m[idx3(n, x, y, z)] = 1;
-            }
-    return m;
-}
 
 bool query_points(const SdfQuery& query, std::vector<float>& points, std::vector<float>* values, std::size_t chunk,
                   std::string* error) {
@@ -283,93 +251,6 @@ void dilate_box(std::vector<std::uint8_t>* mask, std::size_t n, int r) {
                 for (std::size_t i = 0; i < n; ++i) at(i) = out[i];
             }
     }
-}
-
-bool extract_flash_grid(const SdfQuery& query, const FlashGridOptions& o, SdfGridResult* out, std::string* error) {
-    if (o.points.empty() || o.points[0] < 2) {
-        if (error) *error = "flash grid: no levels";
-        return false;
-    }
-    for (std::size_t i = 1; i < o.points.size(); ++i)
-        if (o.points[i] != 2 * (o.points[i - 1] - 1) + 1) {
-            if (error) *error = "flash grid: each level must have 2 * (n - 1) + 1 points";
-            return false;
-        }
-    const float b = o.bounds;
-    out->queried_per_level.assign(o.points.size(), 0);
-    // Level 0: dense.
-    std::size_t nc = static_cast<std::size_t>(o.points[0]);
-    std::vector<float> grid(nc * nc * nc), points, values;
-    points.reserve(grid.size() * 3);
-    for (std::size_t x = 0; x < nc; ++x)
-        for (std::size_t y = 0; y < nc; ++y)
-            for (std::size_t z = 0; z < nc; ++z) {
-                points.push_back(coord(b, nc, x));
-                points.push_back(coord(b, nc, y));
-                points.push_back(coord(b, nc, z));
-            }
-    if (!query_points(query, points, &values, o.chunk, error)) return false;
-    std::copy(values.begin(), values.end(), grid.begin());
-    out->queried_per_level[0] = grid.size();
-    if (o.progress_points) o.progress_points(0, grid.size(), grid.size());
-
-    for (std::size_t level = 1; level < o.points.size(); ++level) {
-        const bool last = level + 1 == o.points.size();
-        const std::size_t nf = static_cast<std::size_t>(o.points[level]);
-        std::vector<std::uint8_t> near = flash_near(grid, nc, o.near, o.iso);
-        if (!last) dilate_box(&near, nc, 2);  // two 3^3 dilations on the coarse level
-        std::vector<std::uint8_t> mark(nf * nf * nf, 0);
-        for (std::size_t x = 0; x < nc; ++x)
-            for (std::size_t y = 0; y < nc; ++y)
-                for (std::size_t z = 0; z < nc; ++z)
-                    if (near[idx3(nc, x, y, z)]) mark[idx3(nf, 2 * x, 2 * y, 2 * z)] = 1;
-        std::vector<std::uint8_t>().swap(near);
-        dilate_box(&mark, nf, last ? 2 : 1);
-        std::vector<float>().swap(grid);
-        std::vector<std::uint16_t> half;
-        if (last) half.assign(nf * nf * nf, kHalfNaN);
-        else grid.assign(nf * nf * nf, kSentinel);
-        std::size_t total = 0;
-        for (std::uint8_t v : mark) total += v;
-        // Query in slabs of x so the point list stays small.
-        std::size_t done = 0;
-        std::vector<std::size_t> where;
-        auto flush = [&]() -> bool {
-            if (where.empty()) return true;
-            if (!query_points(query, points, &values, o.chunk, error)) return false;
-            for (std::size_t i = 0; i < where.size(); ++i) {
-                if (last) half[where[i]] = ScalarGrid::float_to_half(values[i]);
-                else grid[where[i]] = values[i];
-            }
-            done += where.size();
-            if (o.progress_points) o.progress_points(static_cast<int>(level), done, total);
-            points.clear();
-            where.clear();
-            return true;
-        };
-        points.clear();
-        for (std::size_t x = 0; x < nf; ++x)
-            for (std::size_t y = 0; y < nf; ++y)
-                for (std::size_t z = 0; z < nf; ++z) {
-                    const std::size_t i = idx3(nf, x, y, z);
-                    if (!mark[i]) continue;
-                    points.push_back(coord(b, nf, x));
-                    points.push_back(coord(b, nf, y));
-                    points.push_back(coord(b, nf, z));
-                    where.push_back(i);
-                    if (where.size() >= o.chunk * 4 && !flush()) return false;
-                }
-        if (!flush()) return false;
-        out->queried_per_level[level] = done;
-        nc = nf;
-        if (last) out->half.swap(half);
-    }
-    if (o.points.size() == 1) {
-        out->half.resize(grid.size());
-        for (std::size_t i = 0; i < grid.size(); ++i) out->half[i] = ScalarGrid::float_to_half(grid[i]);
-    }
-    out->n = static_cast<int>(nc);
-    return true;
 }
 
 namespace {

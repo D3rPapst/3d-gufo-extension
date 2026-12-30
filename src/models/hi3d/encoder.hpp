@@ -72,7 +72,8 @@ bool load_clip_vision(const std::filesystem::path& dir, VitWeights* out, std::st
 // size = m, i.e. scale n / m, align_corners = False; transformers 4.46).
 std::vector<float> interpolate_positions(const std::vector<float>& table, int n, int m, int width);
 
-// utils/image.py prepare_image on packed RGBA8 -> square RGB8 of side *side.
+// utils/image.py prepare_image on packed RGBA8 -> square RGB8 of side *side. Throws
+// std::invalid_argument for an empty image or a side above kMaxImageSide (8192, src/core/image/image_limits.hpp).
 std::vector<std::uint8_t> prepare_image(const std::uint8_t* rgba, int width, int height, int* side);
 // [3, size, size] network inputs from the prepared square.
 std::vector<float> dino_pixels(const std::vector<std::uint8_t>& rgb, int side, int size = EncoderConfig::dino_size);

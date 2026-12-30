@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "src/models/trellis2/preprocess.hpp"
@@ -82,6 +83,20 @@ int main() {
     tr::Preprocessed pre3;
     Expect(tr::preprocess_rgba(big.data(), BW, BH, 64, &pre3, &error), "large image: " + error);
     Expect(pre3.bbox[0] >= 135 && pre3.bbox[0] <= 138 && pre3.bbox[2] >= 748 && pre3.bbox[2] <= 752, "bbox measured on the 1024 px version");
+    // Very thin image above 1024 px: the downscale keeps at least 1 px per side (it used to ask
+    // the resampler for a zero size). Accepted or refused, but with an error text and no crash.
+    for (const auto& [tw, th] : {std::pair{4000, 1}, std::pair{1, 4000}, std::pair{3000, 2}}) {
+        std::vector<std::uint8_t> thin(static_cast<std::size_t>(tw) * th * 4, 0);
+        for (int i = 0; i < tw * th; ++i)
+            if (i % 3 == 0) {
+                thin[static_cast<std::size_t>(i) * 4 + 0] = 200;
+                thin[static_cast<std::size_t>(i) * 4 + 3] = 255;
+            }
+        tr::Preprocessed thin_pre;
+        std::string thin_error;
+        const bool ok = tr::preprocess_rgba(thin.data(), tw, th, 64, &thin_pre, &thin_error);
+        Expect(ok || !thin_error.empty(), "thin image " + std::to_string(tw) + " x " + std::to_string(th) + " gives a result or an error");
+    }
     if (failures == 0) std::cout << "trellis2_preprocess_test: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

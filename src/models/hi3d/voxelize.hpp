@@ -16,6 +16,10 @@
 
 namespace gufo::hi3d {
 
+// Grids above this many voxels per axis give no voxels (the pipeline uses 64 to 192); the voxel
+// bitmap takes resolution^3 / 8 bytes (128 MiB at the limit), independent of the face count.
+inline constexpr int kMaxVoxelizeResolution = 1024;
+
 std::vector<Coord> voxelize_surface(const trellis2::Mesh& mesh, int resolution);
 
 struct AdaptiveVoxels {

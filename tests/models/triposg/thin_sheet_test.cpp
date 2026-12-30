@@ -1,8 +1,8 @@
 // CPU tests for src/models/triposg/dual_marching_cubes.* and sdf_refine.*: dual marching cubes
 // on a sphere (closed, outward, volume), on random fields (no open edge: the face decider is
-// consistent), with NaN samples (the original's flash grid); the blockwise refinement gives the
-// same mesh as one dense grid (marching cubes and DMC, dense mode) and a closed sphere in band
-// mode; the flash grid (64 -> 127 -> ... rule) meshes a sphere. Then a thin-sheet study: tilted
+// consistent), with NaN samples (cells with a NaN corner are skipped); the blockwise refinement
+// gives the same mesh as one dense grid (marching cubes and DMC, dense mode) and a closed sphere in
+// band mode; dilate_box. Then a thin-sheet study: tilted
 // slabs 0.3-1 voxel thick on the coarse lattice, extracted with classic MC, Lewiner and DMC on
 // the coarse lattice and on the refined (2x) lattice; prints parts and holes (genus) per method.
 // Blob guard of the local level and the floater removal (2026-12-22).
@@ -149,7 +149,7 @@ void DmcRandomTest() {
 void DmcNanTest() {
     const std::size_t n = 41;
     auto v = Sample(n, 1.f, SphereSdf);
-    // NaN far from the surface (as the flash grid): mesh unchanged.
+    // NaN far from the surface: mesh unchanged.
     auto w = v;
     for (std::size_t i = 0; i < w.size(); ++i)
         if (std::fabs(v[i]) > 3.f) w[i] = std::nanf("");
@@ -633,27 +633,7 @@ void InnerPartsTest() {
     Expect(tp::remove_inner_parts(&two).removed_parts == 0, "inner parts: separate balls stay");
 }
 
-void FlashGridTest() {
-    std::size_t calls = 0;
-    tp::FlashGridOptions fo;
-    fo.bounds = 1.f;
-    fo.points = {9, 17, 33, 65};
-    fo.chunk = 4096;
-    tp::SdfGridResult g;
-    std::string error;
-    Expect(tp::extract_flash_grid(Analytic(SphereSdf, &calls), fo, &g, &error), "flash grid ok " + error);
-    Expect(g.n == 65 && g.queried_per_level.size() == 4, "flash grid 65 points");
-    std::size_t nan = 0;
-    for (std::uint16_t h : g.half) nan += std::isnan(tp::ScalarGrid::half_to_float(h)) ? 1 : 0;
-    Expect(nan > g.half.size() / 2, "flash grid: most points not queried (NaN)");
-    tp::ScalarGrid sg;
-    sg.half_values = g.half.data();
-    sg.nx = sg.ny = sg.nz = 65;
-    std::size_t skipped = 0;
-    const tp::Mesh m = tp::dual_marching_cubes(sg, {}, &skipped);
-    const double exact = 4.0 / 3.0 * 3.14159265358979 * 0.216;
-    Expect(tp::count_open_edges(m) == 0 && skipped == 0, "flash + dmc sphere closed");
-    Expect(std::fabs(tp::signed_volume(m) - exact) < 0.03 * exact, "flash + dmc sphere volume");
+void DilateBoxTest() {
     // dilate_box radius 2 of one point = 5^3.
     std::vector<std::uint8_t> mask(9 * 9 * 9, 0);
     mask[(4 * 9 + 4) * 9 + 4] = 1;
@@ -880,7 +860,7 @@ int main() {
     BlobGuardTest();
     BridgeGuardTest();
     InnerPartsTest();
-    FlashGridTest();
+    DilateBoxTest();
     ThinSheetStudy();
     if (failures) {
         std::cerr << failures << " failure(s)\n";

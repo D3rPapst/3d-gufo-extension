@@ -8,7 +8,6 @@ One gufo `benchmarks.json` per served model (category `3d`), in `docs/benchmarks
 | `trellis2` | 96.1 s, 18.9 GiB, 200,000 faces, closed | 43.5 s, 18.6 GiB, 200,000 faces, closed | 27.5 s, 18.5 GiB, 200,000 faces, closed | 55.7 s (3) |
 | `hi3d` | not finished within 12 min | 414.7 s, 19.2 GiB, 200,000 faces | 181.4 s, 15.7 GiB, 200,000 faces | 298.1 s (2) |
 | `direct3d-v3` | not finished within 15 min | 399.1 s, 18.8 GiB, 4,000,000 faces, closed | 204.0 s, 16.3 GiB, 2,026,950 faces, closed | 301.6 s (2) |
-| `unirig` | 18.5 s, 8.9 GiB, 2,184 faces, closed, 3 joints | 17.5 s, 10.0 GiB, 4,096 faces, 10 joints | 19.1 s, 10.5 GiB, 16,448 faces, 28 joints | 18.4 s (3) |
 
 Each cell: client wall time of one request (POST until the result is downloaded), the peak
 memory of the server during that request, and the result mesh. One request per object with the
@@ -37,5 +36,11 @@ gufo3d `7b6bc267` and gufo3d_hunyuan `371a98a6` through `gufo serve object-gener
   for the same object from the same benchmark run (a model of the companion package
   gufo3d_hunyuan). For the cup, their requests did not finish within the time limit of the
   benchmark (12 and 15 minutes) and were cancelled, so the cup is not part of their numbers.
-- `unirig` gets the object's source mesh (GLB) and returns it with a skeleton and skin weights;
-  its face count is that of the input.
+
+**Status of these numbers.** The runs above measured gufo3d `7b6bc267`. The code of this commit
+differs from it: a provider and an optional TripoSG extraction path were removed, and request
+images, Hi3D's voxeliser and the safetensors reader got the input limits described in the README.
+For normal inputs these changes do not alter what the models compute, but they are code changes,
+so the runs will be repeated on the release commit before it is submitted. In that run `hi3d` and
+`direct3d-v3` get the `triposg` result for the same object as `gufo.mesh`, a model of this package,
+so that the runs can be repeated with this package alone.

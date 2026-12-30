@@ -57,18 +57,6 @@
       ],
       "target": "gufo3d_provider_hip",
       "entry": "gufo3d_direct3d_provider_register"
-    },
-    {
-      "id": "unirig",
-      "capability": "object_generation",
-      "keys": [
-        "safetensors:gufo.unirig"
-      ],
-      "model_ids": [
-        "unirig"
-      ],
-      "target": "gufo3d_provider_hip",
-      "entry": "gufo3d_unirig_provider_register"
     }
   ],
   "options": [
@@ -133,6 +121,12 @@
       "role": "test"
     },
     "gufo3d_mesh_glb_malformed_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "gufo3d_tensor_file_test": {
       "requires": [
         "testing"
       ],
@@ -366,51 +360,13 @@
         "testing"
       ],
       "role": "test"
-    },
-    "gufo3d_unirig_cpu": {
-      "requires": []
-    },
-    "gufo3d_unirig_cpu_test": {
-      "requires": [
-        "testing"
-      ],
-      "role": "test"
-    },
-    "gufo3d_unirig_glb_malformed_test": {
-      "requires": [
-        "testing"
-      ],
-      "role": "test"
-    },
-    "gufo3d_unirig_head_region_test": {
-      "requires": [
-        "testing"
-      ],
-      "role": "test"
-    },
-    "gufo3d_unirig_skeleton_check_test": {
-      "requires": [
-        "testing"
-      ],
-      "role": "test"
-    },
-    "gufo3d_unirig": {
-      "requires": [
-        "hip"
-      ]
-    },
-    "gufo3d_unirig_gpu_test": {
-      "requires": [
-        "hip",
-        "testing"
-      ],
-      "role": "test"
     }
   },
   "licenses": [
     "LICENSE",
     "NOTICE",
     "licenses/clip.txt",
+    "licenses/cumesh.txt",
     "licenses/dinov2.txt",
     "licenses/dinov3.txt",
     "licenses/direct3d-v3.txt",
@@ -424,13 +380,12 @@
     "licenses/trellis2.txt",
     "licenses/transformers.txt",
     "licenses/triposg.txt",
-    "licenses/unirig.txt",
     "licenses/xatlas.txt",
     "third_party/xatlas/LICENSE"
   ],
   "docs": {
     "title": "gufo3d: image to 3D",
-    "inputs": "Converted safetensors (TripoSG, TRELLIS.2, UniRig) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations); UniRig: a GLB in, the same mesh with skeleton and skin weights out",
+    "inputs": "Converted safetensors (TripoSG, TRELLIS.2) or the official Hi3D / Direct3D-V3 snapshots; one image (TRELLIS.2: up to 4 views, Hi3D and Direct3D-V3: plus a coarse GLB) in, GLB or print STL out (POST /v1/3d/generations)",
     "guide": "README.md"
   }
 }

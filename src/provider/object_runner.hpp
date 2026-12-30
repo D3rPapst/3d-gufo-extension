@@ -32,7 +32,7 @@ namespace gufo::models::gufo3d {
 
 namespace experimental = gufo::ext::experimental;
 
-enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHunyuan3dMv, kHi3d, kDirect3dV3, kUnirig, kHy3dPaint };
+enum class Model { kTriposg, kTrellis2, kHunyuan3d, kHunyuan3dMv, kHi3d, kDirect3dV3, kHy3dPaint };
 
 /// Provider ID (manifest `providers[].id`) and public model ID of a model.
 [[nodiscard]] std::string_view ProviderId(Model model);

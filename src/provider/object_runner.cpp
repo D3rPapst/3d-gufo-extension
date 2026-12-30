@@ -16,9 +16,8 @@
 #include <gufo/ext/image.hpp>
 
 #include "src/core/image/alpha_islands.hpp"
+#include "src/core/image/image_limits.hpp"
 #include "src/core/mesh/print_ready.hpp"
-#include "src/models/unirig/skeleton.hpp"
-#include "src/models/unirig/skeleton_check.hpp"
 
 namespace gufo::models::gufo3d {
 namespace {
@@ -119,6 +118,8 @@ bool DecodeView(const std::string& name, const std::string& text, triposg::Objek
   } catch (const std::exception& e) {
     return Fail("gufo." + name, "gufo." + name + ": " + e.what(), field, error);
   }
+  if (const std::string why = gufo::models::gufo3d::image_side_error(view->width, view->height); !why.empty())
+    return Fail("gufo." + name, "gufo." + name + ": " + why, field, error);
   return true;
 }
 
@@ -138,7 +139,6 @@ std::string_view ProviderId(Model model) {
     case Model::kHunyuan3dMv: return "hunyuan3d_mv";
     case Model::kHi3d: return "hi3d";
     case Model::kDirect3dV3: return "direct3d";
-    case Model::kUnirig: return "unirig";
     case Model::kHy3dPaint: return "hy3dpaint";
   }
   return {};
@@ -154,32 +154,6 @@ std::string_view PublicModelId(Model model) {
 
 experimental::ObjectGenerationCapabilities CapabilitiesFor(Model model) {
   experimental::ObjectGenerationCapabilities c;
-  if (model == Model::kUnirig) {
-    // Rigging: a mesh in (gufo.mesh, or `mesh` on POST /v1/3d/rig), the same GLB with skeleton and skin out.
-    c.prompt = MediaSupport::kUnsupported;
-    c.image = MediaSupport::kUnsupported;
-    c.seed = true;
-    c.steps = false;
-    c.guidance = false;
-    c.formats = {"glb"};
-    c.request_options.push_back(Option("mesh", OptionType::kString,
-                                       "Required: the mesh to rig, base64 GLB or a data URL (geometry, UVs and textures are kept)"));
-    c.request_options.push_back(Option("skeleton_class", OptionType::kString,
-                                       "Skeleton style token: articulationxl (default, any object) or vroid (humanoid with fingers, VRoid bone names)"));
-    c.request_options.push_back(Option("rigid_head", OptionType::kBoolean,
-                                       "true: the whole head (hair, glasses) follows the head bone 100 %; false = raw network weights. Default: true for vroid, false for articulationxl"));
-    c.request_options.push_back(Option("rigid_head_mode", OptionType::kString,
-                                       "How rigid_head finds the head: height (everything above the head joint) or connected (what hangs together with the skull: beard, ears, hair; soft seam at the collar; falls back to height without a clean cut). Default: connected for vroid, height for articulationxl"));
-    c.request_options.push_back(Option("fix_head_joint", OptionType::kBoolean,
-                                       "true: a head joint the skeleton network put implausibly high (more than 30 % of the way from the neck joint to the crown; vroid) is moved down to 10 % before skinning. The check itself always runs and warns. Default: true for vroid"));
-    c.request_options.push_back(Option("fix_stray_bones", OptionType::kBoolean,
-                                       "true: a free bone that hangs on the end of a limb but is the strongest bone of vertices far away (vroid) loses its weight to the other bones. The check itself always runs and warns. Default: true for vroid"));
-    c.request_options.push_back(Option("retry_implausible", OptionType::kInteger,
-                                       "0..10: when the skeleton is not a plausible humanoid (spine chain not rising, hips or neck far too low, feet too high, sides swapped; vroid) it is generated again with seed + 1, seed + 2, ..., at most this many times; the response names rig.seed_used, rig.attempts and the rejected reasons. 0 = never. Default: 3 for vroid"));
-    c.request_options.push_back(Option("full_hands", OptionType::kBoolean,
-                                       "true: the skeleton grammar enforces the complete vroid humanoid, 22 body and 30 finger joints (five chains of three per hand). Only with skeleton_class vroid. Default: false"));
-    return c;
-  }
   if (model == Model::kHy3dPaint) {
     // Texturing: a mesh in (gufo.mesh, or `mesh` on POST /v1/3d/paint) and 1..4 reference images
     // (image, gufo.view_2..4); the same geometry with UVs and baked PBR textures out.
@@ -365,44 +339,6 @@ bool MapHunyuan3dMvViews(const ext::ParsedOptions& o, triposg::ObjektRequest* ou
 bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& request, triposg::ObjektRequest* out,
                               std::string* field, std::string* error) const {
   triposg::ObjektRequest& r = *out;
-  if (model_ == Model::kUnirig) {
-    const auto* mesh = Find<std::string>(request.options, "mesh");
-    if (mesh == nullptr) return Fail("gufo.mesh", "unirig requires a mesh: base64 GLB or data URL", field, error);
-    auto bytes = DecodeDataUrl(*mesh);
-    if (!bytes || bytes->size() < 20 || !std::equal(bytes->begin(), bytes->begin() + 4, "glTF"))
-      return Fail("gufo.mesh", "the mesh must be a binary glTF (GLB), base64 or data URL", field, error);
-    r.mesh_glb = std::move(*bytes);
-    r.seed = request.seed.value_or(42);
-    r.rig_class = "articulationxl";
-    if (const auto* v = Find<std::string>(request.options, "skeleton_class")) {
-      if (*v != "articulationxl" && *v != "vroid")
-        return Fail("gufo.skeleton_class", "gufo.skeleton_class must be \"articulationxl\" or \"vroid\"", field, error);
-      r.rig_class = *v;
-    }
-    if (const auto* v = Find<bool>(request.options, "rigid_head")) r.rig_rigid_head = *v ? 1 : 0;
-    if (const auto* v = Find<std::string>(request.options, "rigid_head_mode")) {
-      if (!unirig::rigid_head_mode_valid(*v))
-        return Fail("gufo.rigid_head_mode", "gufo.rigid_head_mode must be \"height\" or \"connected\"", field, error);
-      r.rig_rigid_head_mode = *v;
-    }
-    if (const auto* v = Find<bool>(request.options, "fix_head_joint")) r.rig_fix_head_joint = *v ? 1 : 0;
-    if (const auto* v = Find<bool>(request.options, "fix_stray_bones")) r.rig_fix_stray_bones = *v ? 1 : 0;
-    if (const auto* v = Find<std::int64_t>(request.options, "retry_implausible")) {
-      if (*v < 0 || *v > unirig::kMaxRetryImplausible)
-        return Fail("gufo.retry_implausible", "gufo.retry_implausible must be 0..10", field, error);
-      r.rig_retry_implausible = static_cast<int>(*v);
-    }
-    if (const auto* v = Find<bool>(request.options, "full_hands")) {
-      std::string why;
-      if (*v && !unirig::full_hands_supported(r.rig_class, &why)) return Fail("gufo.full_hands", why, field, error);
-      r.rig_full_hands = *v;
-    }
-    r.preview = false;
-    r.print_ready = false;
-    r.steps = 1;
-    r.resolution = 0;
-    return true;
-  }
   if (model_ == Model::kHy3dPaint) {
     const auto* mesh = Find<std::string>(request.options, "mesh");
     if (mesh == nullptr) return Fail("gufo.mesh", "hunyuan3d-2.1-paint requires a mesh: base64 GLB or data URL", field, error);
@@ -411,6 +347,8 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
       return Fail("gufo.mesh", "the mesh must be a binary glTF (GLB), base64 or data URL", field, error);
     if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
       return Fail("image", "hunyuan3d-2.1-paint requires at least one reference image", field, error);
+    if (const std::string why = gufo::models::gufo3d::image_side_error(request.image->width, request.image->height); !why.empty())
+      return Fail("image", why, field, error);
     r.mesh_glb = std::move(*bytes);
     r.rgba = request.image->rgba;
     r.width = request.image->width;
@@ -446,6 +384,8 @@ bool ObjectRunner::MapRequest(const experimental::ObjectGenerationRequest& reque
   }
   if (!request.image || request.image->rgba.empty() || request.image->width <= 0 || request.image->height <= 0)
     return Fail("image", "this model requires 'image'", field, error);
+  if (const std::string why = gufo::models::gufo3d::image_side_error(request.image->width, request.image->height); !why.empty())
+    return Fail("image", why, field, error);
   r.rgba = request.image->rgba;
   r.width = request.image->width;
   r.height = request.image->height;
@@ -682,7 +622,7 @@ bool ObjectRunner::Generate(const experimental::ObjectGenerationRequest& request
           : model_ == Model::kTrellis2                              ? ",\"mesh\":"
           : model_ == Model::kHunyuan3dMv                           ? ",\"multiview\":"
           : (model_ == Model::kTriposg || model_ == Model::kHunyuan3d) ? ",\"geometry\":"
-                                                                    : ",\"rig\":") +
+                                                                    : ",\"extra\":") +
          out.extra_json;
   t += "}";
   result->telemetry_json = std::move(t);

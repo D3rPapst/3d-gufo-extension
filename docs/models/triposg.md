@@ -181,19 +181,19 @@ largest part are removed before decimation (as Hunyuan3D-2's `FloaterRemover`, o
 blobs above and broken-off hair bits (about 30 on the chibi, 1.5 % of the faces). Log
 `floaters_removed=…`; `GUFO_TRIPOSG_FLOATERS=0` keeps them.
 
-**Dual marching cubes and the flash path.** The original's default (`use_flash_decoder=True`) is
-`flash_extract_geometry`: 64 -> 127 -> 253 -> 505 points per axis, each level querying only the
-points near the previous surface, the rest left NaN, then dual marching cubes (diso `DiffDMC`).
-gufo has both natively: `dual_marching_cubes.hpp` (written from Nielson's paper: one vertex per
+**Dual marching cubes.** `dual_marching_cubes.hpp` (written from Nielson's paper: one vertex per
 surface patch of a cell, faces resolved with the asymptotic decider, NaN cells skipped; the mesh
-is closed but, as Nielson's DMC, not always manifold) and `extract_flash_grid`.
+is closed but, as Nielson's DMC, not always manifold) is an optional surface method
+(`GUFO_TRIPOSG_MC=dmc`). The original's optional flash decoder path (`flash_extract_geometry`,
+which TripoSG keeps in `triposg/flashvdm/` under the Tencent Hunyuan FlashVDM licence) is not
+ported: this package has no code from it.
 
 The worker log prints one line per object: `triposg: geometry path=… res=… band=… dilate=… mc=…
 queries=… faces=… components=… largest=… open_edges=… skipped_quads=…`. Diagnostic switches
 (worker environment, for A/B runs only): `GUFO_TRIPOSG_BAND=logit1` (old band),
 `GUFO_TRIPOSG_DILATE=<n>`, `GUFO_TRIPOSG_MC=classic|join|lewiner|dmc`, `GUFO_TRIPOSG_DENSE=1` (whole
 final grid without band: about eight times the decode time at 512, 1.07 G queries at 1024),
-`GUFO_TRIPOSG_PATH=flash` (the original's flash path with DMC), `GUFO_TRIPOSG_RES=256|512|1024`
+`GUFO_TRIPOSG_RES=256|512|1024`
 (overrides the request), `GUFO_TRIPOSG_ISO=<level>` (surface at that decoder value; positive
 thickens), `GUFO_TRIPOSG_DUMP="x0,y0,z0,x1,y1,z1[,step]"` (several boxes separated by `;`) with
 `GUFO_TRIPOSG_DUMP_DIR`: writes the raw decoder field in each box as `triposg_field_<k>.npy`

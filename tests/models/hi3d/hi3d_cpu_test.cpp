@@ -9,12 +9,15 @@
 #include <cmath>
 #include <iostream>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "src/models/hi3d/decoder.hpp"
 #include "src/models/hi3d/dit.hpp"
+#include "src/models/hi3d/encoder.hpp"
 #include "src/models/hi3d/mesh_extract.hpp"
 #include "src/models/hi3d/ops_cpu.hpp"
 #include "src/models/hi3d/progress.hpp"
@@ -333,6 +336,48 @@ void TestVoxelize() {
     Expect(a.coords.size() <= 1500 && a.resolution < 64 && a.attempts > 1, "adaptive shrink to the budget");
 }
 
+// One large triangle repeated many times (a small request GLB): the voxel set is the same as for
+// one copy, and collecting it needs no memory per face and voxel any more (one bit per voxel).
+void TestVoxelizeRepeatedTriangle() {
+    h::Mesh one;
+    one.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 1.f, 1.f}};
+    one.faces = {{0, 1, 2}};
+    h::Mesh many = one;
+    many.faces.assign(5000, {0, 1, 2});
+    const auto a = h::voxelize_surface(one, 128);
+    const auto b = h::voxelize_surface(many, 128);
+    Expect(!a.empty() && a.size() == b.size(), "repeated triangle: same voxels (" + std::to_string(a.size()) + " / " +
+                                                   std::to_string(b.size()) + ")");
+    bool same = a.size() == b.size();
+    for (std::size_t i = 0; same && i < a.size(); ++i) same = a[i] == b[i];
+    Expect(same, "repeated triangle: same order");
+    Expect(h::voxelize_surface(one, 0).empty() && h::voxelize_surface(one, h::kMaxVoxelizeResolution + 1).empty(),
+           "resolution outside 1..1024 gives no voxels");
+}
+
+// Side limit of the image preparation: refused with an exception (the encoder turns it into the
+// job's error) instead of padding a 100000^2 square.
+void TestPrepareImageSideLimit() {
+    for (const auto& [w, hh] : {std::pair{100000, 1}, std::pair{1, 100000}, std::pair{8193, 8}}) {
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * hh * 4, 255);
+        int side = -1;
+        std::string what;
+        try {
+            (void)h::prepare_image(rgba.data(), w, hh, &side);
+        } catch (const std::invalid_argument& e) {
+            what = e.what();
+        }
+        Expect(what.find("at most 8192") != std::string::npos && side == -1,
+               "prepare_image side limit " + std::to_string(w) + " x " + std::to_string(hh) + ": " + what);
+    }
+    std::vector<std::uint8_t> small(16 * 8 * 4, 0);
+    for (int y = 2; y < 6; ++y)
+        for (int x = 4; x < 12; ++x) small[(static_cast<std::size_t>(y) * 16 + x) * 4 + 3] = 255;
+    int side = 0;
+    const auto square = h::prepare_image(small.data(), 16, 8, &side);
+    Expect(side > 0 && square.size() == static_cast<std::size_t>(side) * side * 3, "prepare_image small image still works");
+}
+
 void TestProgressPlan() {
     using P = h::ProgressPlan;
     for (int passes = 1; passes <= 3; ++passes) {
@@ -406,6 +451,8 @@ int main() {
     TestTinyDit();
     TestFlexiCubesSphere();
     TestVoxelize();
+    TestVoxelizeRepeatedTriangle();
+    TestPrepareImageSideLimit();
     TestProgressPlan();
     if (failures == 0) std::cout << "hi3d_cpu_test: all passed\n";
     return failures == 0 ? 0 : 1;

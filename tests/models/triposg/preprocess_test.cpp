@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "src/models/triposg/preprocess.hpp"
@@ -189,10 +190,26 @@ void ImageSizeTest() {
     }
 }
 
+// A side above 8192 px is refused before anything is padded (a 100000 x 1 image would need a
+// 100000^2 square).
+void SideLimitTest() {
+    for (const auto& [w, h] : {std::pair{100000, 1}, std::pair{1, 100000}, std::pair{8193, 4}}) {
+        std::vector<std::uint8_t> img(static_cast<std::size_t>(w) * h * 4, 0);
+        for (std::size_t i = 0; i < img.size() / 8; ++i) img[i * 4 + 3] = 255;   // valid alpha otherwise
+        tp::Preprocessed pre;
+        std::string error;
+        const bool ok = tp::preprocess_rgba(img.data(), w, h, &pre, &error);
+        Expect(!ok && error.find("at most 8192") != std::string::npos,
+               "side limit " + std::to_string(w) + " x " + std::to_string(h) + ": " + error);
+        Expect(pre.square.empty(), "side limit: nothing allocated");
+    }
+}
+
 }  // namespace
 
 int main() {
     AlphaRuleTest();
+    SideLimitTest();
     BoundingBoxAndPaddingTest();
     ResizeTest();
     ImageSizeTest();

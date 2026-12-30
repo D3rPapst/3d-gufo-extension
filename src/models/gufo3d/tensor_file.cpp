@@ -101,7 +101,9 @@ bool TensorFile::Open(const std::filesystem::path& path, std::string* error) {
       }
       const json::Value* shape = entry.find("shape");
       const json::Value* offsets = entry.find("data_offsets");
-      if (shape == nullptr || offsets == nullptr || offsets->size() != 2) {
+      // data_offsets must be an array of two numbers (an object with two members also has size 2).
+      if (shape == nullptr || offsets == nullptr || !shape->is_array() || !offsets->is_array() ||
+          offsets->size() != 2) {
         SetError(error, "invalid tensor entry " + name + " in " +
                             path.string());
         return false;
@@ -120,6 +122,10 @@ bool TensorFile::Open(const std::filesystem::path& path, std::string* error) {
       }
       const std::uint64_t begin = offsets->items()[0].as_size();
       const std::uint64_t end = offsets->items()[1].as_size();
+      if (begin > end) {
+        SetError(error, "invalid tensor extent " + name + " in " + path.string());
+        return false;
+      }
       if (width != 0 &&
           (end - begin != e.count * width || 8 + header_size + end > *size)) {
         SetError(error, "invalid tensor extent " + name + " in " +

@@ -120,7 +120,8 @@ bool preprocess_rgba(const std::uint8_t* rgba_in, int width, int height, int ima
     const int max_size = std::max(width, height);
     if (max_size > 1024) {
         const double s = 1024.0 / max_size;
-        const int nw = static_cast<int>(width * s), nh = static_cast<int>(height * s);
+        // At least 1 px: a very thin image would otherwise ask the resampler for a zero size.
+        const int nw = std::max(1, static_cast<int>(width * s)), nh = std::max(1, static_cast<int>(height * s));
         rgba = resize_pil_lanczos(rgba.data(), 4, width, height, nw, nh);
         width = nw;
         height = nh;

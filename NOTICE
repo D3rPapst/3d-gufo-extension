@@ -26,6 +26,11 @@ Models and their code
   (src/transformers/models/dinov3_vit/modeling_dinov3_vit.py, "Copyright 2025
   Meta AI and The HuggingFace Inc. team", Apache License 2.0), the class
   TRELLIS.2 itself calls. licenses/transformers.txt
+  The mesh post-processing of the TRELLIS.2 port (src/models/trellis2/remesh.*,
+  mesh_post.*, dual_grid_mesh.cpp, the vertex normals in glb_writer.*) follows
+  CuMesh (JeffreyXiang/CuMesh), the mesh library TRELLIS.2's export uses:
+  narrow-band remesh, hole filling, simplification and normals, reimplemented
+  on the CPU. Copyright (c) 2025 Jianfeng XIANG, MIT. licenses/cumesh.txt
 - Hi3D v1.0 (hi3d-official/Hi3Dv1.0, formerly SPARC3D), Hi3D Open License
   Agreement Version 1.0. licenses/hi3d.txt. "Powered by Hi3D 1.0".
   src/models/hi3d/, tools/hi3d/ and tests/models/hi3d/ are NOT under the MIT
@@ -73,8 +78,6 @@ Models and their code
   tools/direct3d_v3/referenz/ (the PyTorch probe used for the parity checks)
   imports the original code from a separate clone and replaces only its CUDA
   extensions (flash-attn, voxelisation, hole filling) with plain PyTorch/Python.
-- UniRig (VAST-AI-Research/UniRig, weights VAST-AI/UniRig), Copyright (c) 2025
-  VAST-AI-Research and contributors, MIT. licenses/unirig.txt
 
 Other third-party code
 ----------------------
@@ -98,11 +101,13 @@ Other third-party code
   namespace) and the JSON/platform helpers they use come from gufo (gufo
   contributors, MIT, see LICENSE).
 
-No Tencent Hunyuan3D code
-------------------------
+No Tencent code
+---------------
 
-This repository contains no code derived from Tencent's Hunyuan3D sources; the
-Hunyuan3D ports are the separate package gufo3d_hunyuan. What remains here and
+This repository contains no code derived from Tencent's sources: neither from
+Hunyuan3D (those ports are the separate package gufo3d_hunyuan) nor from
+FlashVDM (TripoSG's optional flash decoder path, triposg/flashvdm/, is not
+ported; the TripoSG port follows hierarchical_extract_geometry). What remains here and
 serves that package is written for this project (MIT) and follows no Tencent
 file:
 - neutral shape parameters of the TripoSG DiT, VAE and DINOv2 classes (widths,

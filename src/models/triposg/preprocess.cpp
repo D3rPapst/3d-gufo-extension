@@ -3,6 +3,8 @@
 // AI-assisted (Claude Code), 2026-11-12.
 #include "preprocess.hpp"
 
+#include "src/core/image/image_limits.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -113,8 +115,8 @@ bool alpha_is_valid(const std::uint8_t* rgba, int width, int height, float min_r
 
 bool preprocess_rgba(const std::uint8_t* rgba, int width, int height, Preprocessed* out,
                      std::string* error, const PreprocessOptions& options) {
-    if (width <= 0 || height <= 0) {
-        if (error) *error = "empty image";
+    if (const std::string why = gufo::models::gufo3d::image_side_error(width, height); !why.empty()) {
+        if (error) *error = why;
         return false;
     }
     if (!alpha_is_valid(rgba, width, height)) {

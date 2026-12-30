@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "src/core/image/image_limits.hpp"
 #include "src/models/direct3d_v3/config.hpp"
 
 namespace gufo::direct3d_v3 {
@@ -170,6 +171,10 @@ std::vector<float> resize_bicubic_aa(const float* plane, int width, int height, 
 bool prepare_image(const std::uint8_t* rgba, int width, int height, std::vector<std::uint8_t>* out, std::string* error) {
     if (rgba == nullptr || width <= 0 || height <= 0) {
         if (error) *error = "Direct3D-V3: empty image";
+        return false;
+    }
+    if (const std::string why = gufo::models::gufo3d::image_side_error(width, height); !why.empty()) {
+        if (error) *error = "Direct3D-V3: " + why;
         return false;
     }
     const std::size_t W = static_cast<std::size_t>(width), H = static_cast<std::size_t>(height);

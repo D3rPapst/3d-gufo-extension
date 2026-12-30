@@ -173,6 +173,11 @@ void TestValidation() {
   auto r = Request();
   r.image.reset();
   Expect(Invalid(*tripo, r) == "image", "missing image");
+  // Gufo limits the pixel count, not the sides: a thin image is refused before a job is queued.
+  r = Request(); r.image = gufo::ext::ImageBuffer{.width = 9000, .height = 1, .rgba = std::vector<std::uint8_t>(36000, 200)};
+  Expect(Invalid(*tripo, r) == "image", "image side above 8192");
+  r = Request(); r.image = gufo::ext::ImageBuffer{.width = 8192, .height = 1, .rgba = std::vector<std::uint8_t>(32768, 200)};
+  Expect(Invalid(*tripo, r) == "<accepted>", "image side 8192 accepted");
   r = Request(); r.steps = 201;
   Expect(Invalid(*tripo, r) == "steps", "steps > 200");
   r = Request(); r.guidance = 31.f;
